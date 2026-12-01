@@ -63,5 +63,9 @@ class AiFeaturesTest {
 
         val halfYear = AiQuery.parse("ملفات من نص سنه", now)
         assertEquals(now - (180L * 86_400_000L), halfYear.olderThanMs)
+
+        val sdCard = AiQuery.parse("فيديوهات في الميموري", now)
+        assertEquals("video", sdCard.targetKind)
+        assertEquals("__SDCARD__", sdCard.targetFolder)
     }
 }

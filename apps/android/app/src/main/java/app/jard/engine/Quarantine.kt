@@ -91,8 +91,8 @@ class QuarantineStore(private val context: Context) {
 
     /** Moves a standalone file or empty folder (e.g. Ghost Files / AI Search) safely to 30-day Quarantine. */
     fun moveStandaloneFile(source: File): MoveResult = synchronized(lock) {
-        val extRoot = Environment.getExternalStorageDirectory()
-        protectedFileReason(source, extRoot)?.let { return MoveResult.Failed(it) }
+        val volRoot = Device.volumeRootFor(context, source) ?: Environment.getExternalStorageDirectory()
+        protectedFileReason(source, volRoot)?.let { return MoveResult.Failed(it) }
         if (!source.exists()) return MoveResult.Failed("لم يعد موجوداً في مكانه.")
         val symlink = runCatching {
             android.system.OsConstants.S_ISLNK(android.system.Os.lstat(source.path).st_mode)
@@ -108,7 +108,7 @@ class QuarantineStore(private val context: Context) {
 
         val now = System.currentTimeMillis() / 1000
         val id = "$now-${System.nanoTime()}"
-        val root = File(extRoot, "$QUARANTINE_DIR/$id")
+        val root = File(volRoot, "$QUARANTINE_DIR/$id")
         if (!root.mkdirs()) return MoveResult.Failed("تعذّر إنشاء الحجر. تأكد من صلاحية الملفات.")
         val target = File(root, source.name)
         if (!source.renameTo(target)) {
@@ -124,7 +124,8 @@ class QuarantineStore(private val context: Context) {
     private fun moveFile(n: FileNode, id: String): Result<Pair<String, String?>> {
         val source = File(n.location)
         if (!source.exists()) return Result.failure(Exception("لم يعد موجوداً في مكانه."))
-        val root = File(Environment.getExternalStorageDirectory(), "$QUARANTINE_DIR/$id")
+        val volRoot = Device.volumeRootFor(context, source) ?: Environment.getExternalStorageDirectory()
+        val root = File(volRoot, "$QUARANTINE_DIR/$id")
         if (!root.mkdirs()) return Result.failure(Exception("تعذّر إنشاء الحجر. تأكد من صلاحية الملفات."))
         val target = File(root, source.name)
         if (!source.renameTo(target)) {
@@ -187,7 +188,8 @@ class QuarantineStore(private val context: Context) {
         }
         if (!held.renameTo(target)) return "تعذّر الاسترجاع."
         held.parentFile?.delete()
-        File(Environment.getExternalStorageDirectory(), QUARANTINE_DIR).let { if (it.list()?.isEmpty() == true) it.delete() }
+        val volRoot = Device.volumeRootFor(context, held) ?: Environment.getExternalStorageDirectory()
+        File(volRoot, QUARANTINE_DIR).let { if (it.list()?.isEmpty() == true) it.delete() }
         return null
     }
 

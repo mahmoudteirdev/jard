@@ -14,11 +14,25 @@ import android.os.Environment
 import android.os.Process
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import android.provider.Settings
+import java.io.File
 import java.util.Locale
 
 data class StorageTotals(val total: Long, val free: Long) {
     val used: Long get() = total - free
+}
+
+data class StorageVolumeInfo(
+    val id: String,
+    val label: String,
+    val root: File?,
+    val isPrimary: Boolean,
+    val isRemovable: Boolean,
+    val total: Long,
+    val free: Long,
+) {
+    val used: Long get() = (total - free).coerceAtLeast(0L)
 }
 
 data class AppSize(val pkg: String, val name: String, val app: Long, val data: Long, val cache: Long, val system: Boolean) {
@@ -49,6 +63,110 @@ object Device {
             val s = StatFs(Environment.getDataDirectory().path)
             StorageTotals(s.totalBytes, s.availableBytes)
         }
+    }
+
+    /** Lists all mounted storage volumes: primary internal plus any external microSD / USB OTG drives. */
+    fun volumes(context: Context): List<StorageVolumeInfo> {
+        val sm = context.getSystemService(StorageManager::class.java)
+        val rawVolumes: List<StorageVolume> = runCatching { sm.storageVolumes }.getOrDefault(emptyList())
+        val appSuffix = "/Android/data/${context.packageName}/files"
+        val legacyExtRoots = runCatching {
+            context.getExternalFilesDirs(null).filterNotNull().mapNotNull { f ->
+                val p = f.absolutePath
+                if (p.endsWith(appSuffix)) File(p.removeSuffix(appSuffix)) else null
+            }
+        }.getOrDefault(emptyList())
+
+        val out = ArrayList<StorageVolumeInfo>()
+        val seenIds = HashSet<String>()
+
+        for (vol in rawVolumes) {
+            val state = vol.state
+            if (state != Environment.MEDIA_MOUNTED && state != Environment.MEDIA_MOUNTED_READ_ONLY) continue
+            val isPrimary = vol.isPrimary
+            val dir: File? = when {
+                isPrimary -> Environment.getExternalStorageDirectory()
+                Build.VERSION.SDK_INT >= 30 -> runCatching { vol.directory }.getOrNull()
+                    ?: vol.uuid?.let { u -> File("/storage/$u").takeIf { it.isDirectory } }
+                else -> {
+                    val uuid = vol.uuid
+                    legacyExtRoots.firstOrNull { uuid != null && it.name.equals(uuid, ignoreCase = true) }
+                        ?: uuid?.let { u -> File("/storage/$u").takeIf { it.isDirectory } }
+                }
+            }
+            val id = if (isPrimary) "primary" else (vol.uuid ?: dir?.absolutePath ?: continue)
+            if (!seenIds.add(id)) continue
+
+            val totals = if (isPrimary) {
+                storage(context)
+            } else if (dir != null && dir.exists()) {
+                runCatching {
+                    val sf = StatFs(dir.path)
+                    StorageTotals(sf.totalBytes, sf.availableBytes)
+                }.getOrElse { StorageTotals(0L, 0L) }
+            } else {
+                StorageTotals(0L, 0L)
+            }
+
+            val label = if (isPrimary) {
+                "التخزين الداخلي"
+            } else {
+                runCatching { vol.getDescription(context) }.getOrNull()?.takeIf { it.isNotBlank() } ?: "بطاقة SD"
+            }
+
+            out.add(
+                StorageVolumeInfo(
+                    id = id,
+                    label = label,
+                    root = dir,
+                    isPrimary = isPrimary,
+                    isRemovable = !isPrimary || vol.isRemovable,
+                    total = totals.total,
+                    free = totals.free,
+                )
+            )
+        }
+
+        if (out.none { it.isPrimary }) {
+            val t = storage(context)
+            out.add(0, StorageVolumeInfo("primary", "التخزين الداخلي", Environment.getExternalStorageDirectory(), true, false, t.total, t.free))
+        }
+        return out
+    }
+
+    fun volumeTotals(context: Context, volume: StorageVolumeInfo?): StorageTotals {
+        if (volume == null || volume.isPrimary) return storage(context)
+        val root = volume.root
+        if (root != null && root.exists()) {
+            val fresh = runCatching {
+                val sf = StatFs(root.path)
+                StorageTotals(sf.totalBytes, sf.availableBytes)
+            }.getOrNull()
+            if (fresh != null) return fresh
+        }
+        return StorageTotals(volume.total, volume.free)
+    }
+
+    /** Finds the volume mount root owning [file] so Quarantine stays on the same filesystem. */
+    fun volumeRootFor(context: Context, file: File): File? {
+        val path = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+        val roots = volumes(context).mapNotNull { it.root }.sortedByDescending { it.absolutePath.length }
+        for (r in roots) {
+            val rp = runCatching { r.canonicalPath }.getOrElse { r.absolutePath }
+            if (path == rp || path.startsWith("$rp/")) return r
+        }
+        return Environment.getExternalStorageDirectory()
+    }
+
+    /** Returns a system folder-picker intent targeted at [volumeId] on Android 10+. */
+    fun openDocumentTreeIntent(context: Context, volumeId: String): Intent? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        val sm = context.getSystemService(StorageManager::class.java)
+        val vol = runCatching { sm.storageVolumes }.getOrDefault(emptyList()).firstOrNull {
+            val vid = if (it.isPrimary) "primary" else (it.uuid ?: runCatching { if (Build.VERSION.SDK_INT >= 30) it.directory?.absolutePath else null }.getOrNull())
+            vid == volumeId
+        } ?: return null
+        return runCatching { vol.createOpenDocumentTreeIntent() }.getOrNull()
     }
 
     /** May this app read all of shared storage? Android 11 made this its own permission. */

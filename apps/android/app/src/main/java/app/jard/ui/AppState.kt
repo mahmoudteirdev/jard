@@ -21,6 +21,7 @@ import app.jard.engine.ScanProgress
 import app.jard.engine.ScanTree
 import app.jard.engine.Scanner
 import app.jard.engine.StorageTotals
+import app.jard.engine.StorageVolumeInfo
 import kotlin.concurrent.thread
 
 enum class Tab { Home, Files, Apps, Check, More }
@@ -155,8 +156,38 @@ class AppState(private val context: Context) {
     var scanInterrupted by mutableStateOf(prefs.getBoolean("scanRunning", false))
 
     var picked by mutableStateOf(loadPicked())
-    var storage by mutableStateOf(Device.storage(context))
+    var volumes by mutableStateOf(Device.volumes(context))
+    var selectedVolumeId by mutableStateOf(prefs.getString("volumeId", "primary") ?: "primary")
+    var activeScanLabel by mutableStateOf("التخزين الداخلي")
+    var storage by mutableStateOf(
+        Device.volumeTotals(
+            context,
+            volumes.firstOrNull { it.id == selectedVolumeId } ?: volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull(),
+        ),
+    )
     var apps by mutableStateOf<List<AppSize>?>(null)
+
+    fun activeVolume(): StorageVolumeInfo =
+        volumes.firstOrNull { it.id == selectedVolumeId }
+            ?: volumes.firstOrNull { it.isPrimary }
+            ?: volumes.first()
+
+    fun refreshVolumes() {
+        volumes = Device.volumes(context)
+        if (volumes.none { it.id == selectedVolumeId }) {
+            selectedVolumeId = volumes.firstOrNull { it.isPrimary }?.id ?: "primary"
+            prefs.edit().putString("volumeId", selectedVolumeId).apply()
+        }
+        storage = Device.volumeTotals(context, activeVolume())
+    }
+
+    fun selectVolume(id: String) {
+        volumes = Device.volumes(context)
+        val match = volumes.firstOrNull { it.id == id } ?: activeVolume()
+        selectedVolumeId = match.id
+        prefs.edit().putString("volumeId", selectedVolumeId).apply()
+        storage = Device.volumeTotals(context, match)
+    }
 
     init {
         I18n.init(context)
@@ -206,16 +237,27 @@ class AppState(private val context: Context) {
     }
 
     /** [pickedOnly] scans just your chosen folders even when everything is allowed. */
-    fun startScan(pickedOnly: Boolean = false) {
+    fun startScan(pickedOnly: Boolean = false, volumeId: String? = null) {
         if (scanning) return
-        if (!canScan) {
+        if (volumeId != null) {
+            selectVolume(volumeId)
+        } else {
+            refreshVolumes()
+        }
+        val vol = activeVolume()
+        val hasDirect = !pickedOnly && Device.hasAllFiles(context) && vol.root != null && vol.root.canRead()
+        if (!hasDirect && picked.isEmpty()) {
+            if (Device.hasAllFiles(context) && vol.isRemovable) {
+                scanError = "تعذّرت قراءة كرت الذاكرة مباشرةً من النظام؛ أضفه عبر منتقي المجلدات."
+            }
             page = Page.Permission
             return
         }
-        val whole = !pickedOnly && Device.hasAllFiles(context)
-        // A narrow look, by choice, must not replace the full scan on disk or dent the history.
-        val keep = keepResults && !guest && (whole || !Device.hasAllFiles(context))
+        val whole = hasDirect
+        // Narrow/external scans do not overwrite internal storage's weekly comparison history.
+        val savePrimary = keepResults && !guest && whole && vol.isPrimary
         scanningPicked = !whole
+        activeScanLabel = if (whole) vol.label else "المجلدات المختارة"
         if (pickedOnly) tab = Tab.Home // Where the result and its "partial" note are.
         val p = ScanProgress()
         progress = p
@@ -224,16 +266,16 @@ class AppState(private val context: Context) {
         scanInterrupted = false
         prefs.edit().putBoolean("scanRunning", true).apply()
         page = Page.Scan
-        storage = Device.storage(context)
+        storage = Device.volumeTotals(context, vol)
         thread(name = "jard-scan") {
             val result = runCatching {
-                if (whole) Scanner.scanFiles(Environment.getExternalStorageDirectory(), p) { Device.hasAllFiles(context) }
+                if (whole) Scanner.scanFiles(vol.root!!, p) { Device.hasAllFiles(context) }
                 else Scanner.scanPicked(context, picked, p)
             }
             result.onSuccess {
                 tree = it
                 finishedAt = System.currentTimeMillis()
-                if (keep) {
+                if (savePrimary) {
                     runCatching {
                         SavedScans.save(context, it, finishedAt)
                         SavedScans.addSummary(context, it, finishedAt / 1000)
@@ -260,5 +302,8 @@ class AppState(private val context: Context) {
         thread(name = "jard-apps") { apps = Device.apps(context) }
     }
 
-    fun refreshStorage(): StorageTotals = Device.storage(context).also { storage = it }
+    fun refreshStorage(): StorageTotals {
+        refreshVolumes()
+        return storage
+    }
 }

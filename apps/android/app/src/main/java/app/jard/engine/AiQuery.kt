@@ -120,7 +120,13 @@ object AiQuery {
         }
 
         // 3. Folder scope
-        if (fullText.contains("تنزيل") || fullText.contains("داونلود") || fullText.contains("download")) {
+        if (fullText.contains("ميموري") || fullText.contains("sdcard") || fullText.contains("بطاقه الذاكره") ||
+            fullText.contains("ذاكره خارجيه") || hasWord("sd", "sdcard")
+        ) {
+            targetFolder = "__SDCARD__"
+            scopeAr = "في كرت الذاكرة (SD)"
+            scopeEn = "on SD card"
+        } else if (fullText.contains("تنزيل") || fullText.contains("داونلود") || fullText.contains("download")) {
             targetFolder = "Download"
             scopeAr = "في التنزيلات"
             scopeEn = "in Downloads"
@@ -269,15 +275,21 @@ object AiQuery {
     }
 
     fun execute(context: Context, query: ParsedAiQuery): List<AiQueryResultItem> {
-        val roots = listOfNotNull(
-            Environment.getExternalStorageDirectory(),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-        ).filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
+        val removableRoots = Device.volumes(context).filter { it.isRemovable }.mapNotNull { it.root }
+        val isSdScope = query.targetFolder == "__SDCARD__"
+        val roots = if (isSdScope) {
+            removableRoots.filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
+        } else {
+            (listOfNotNull(
+                Environment.getExternalStorageDirectory(),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+            ) + removableRoots).filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
+        }
 
         val results = mutableListOf<AiQueryResultItem>()
         val visited = mutableSetOf<String>()
@@ -293,7 +305,7 @@ object AiQuery {
                         if (query.emptyFolders) {
                             val inner = f.listFiles()
                             if (inner != null && inner.isEmpty() && visited.add(f.absolutePath)) {
-                                if (query.targetFolder == null || f.absolutePath.contains(query.targetFolder, ignoreCase = true)) {
+                                if (isSdScope || query.targetFolder == null || f.absolutePath.contains(query.targetFolder, ignoreCase = true)) {
                                     results.add(
                                         AiQueryResultItem(
                                             file = f,
@@ -323,7 +335,7 @@ object AiQuery {
                     val modified = f.lastModified()
                     if (query.olderThanMs != null && modified >= query.olderThanMs) continue
 
-                    if (query.targetFolder != null && !f.absolutePath.contains(query.targetFolder, ignoreCase = true)) {
+                    if (!isSdScope && query.targetFolder != null && !f.absolutePath.contains(query.targetFolder, ignoreCase = true)) {
                         continue
                     }
 

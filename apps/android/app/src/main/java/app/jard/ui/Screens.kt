@@ -84,12 +84,28 @@ internal fun Page(content: @Composable () -> Unit) {
 
 @Composable
 fun HomeScreen(s: AppState, resumed: Int) {
+    val context = LocalContext.current
+    LaunchedEffect(resumed) { s.refreshVolumes() }
+    val activeVol = s.activeVolume()
     val tree = s.tree
     val used = s.storage.used
     val version = s.version
+    val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            s.addPicked(uri)
+            s.startScan(pickedOnly = true)
+        }
+    }
+    val pickVolumeIntent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val uri = res.data?.data
+        if (uri != null) {
+            s.addPicked(uri)
+            s.startScan(pickedOnly = true)
+        }
+    }
     val layers = remember(tree, version, resumed, s.apps) {
         val out = ArrayList<Triple<String, Long, Color>>()
-        val appsTotal = s.apps?.sumOf { it.total }
+        val appsTotal = if (activeVol.isPrimary) s.apps?.sumOf { it.total } else null
         if (appsTotal != null && appsTotal > 0) out.add(Triple("التطبيقات", appsTotal, JardData.d1))
         if (tree != null) {
             val colors = mapOf(FileKind.Video to JardData.d2, FileKind.Image to JardData.pale, FileKind.Audio to JardData.d4, FileKind.Document to JardData.d5, FileKind.Archive to JardData.d3)
@@ -120,13 +136,53 @@ fun HomeScreen(s: AppState, resumed: Int) {
         GuestBanner(s)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                T("المساحة المستخدمة", color = Jard.colors.inkMuted, weight = FontWeight.SemiBold)
+                T("${activeVol.label} · المساحة المستخدمة", color = Jard.colors.inkMuted, weight = FontWeight.SemiBold)
                 Num(sizeText(used), size = 30)
                 Num("/ ${sizeText(s.storage.total)}", color = Jard.colors.inkMuted)
             }
             Btn("فحص جديد", { s.startScan() }, kind = BtnKind.Primary, minHeight = 48.dp)
         }
-        val context = LocalContext.current
+        if (s.volumes.size > 1) {
+            Card {
+                T("وسائط التخزين المتصلة", weight = FontWeight.Bold)
+                for (vol in s.volumes) {
+                    val isSelected = vol.id == activeVol.id
+                    val canDirect = Device.hasAllFiles(context) && vol.root?.canRead() == true
+                    val ratio = if (vol.total > 0) vol.used.toFloat() / vol.total.toFloat() else 0f
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(if (isSelected) Jard.colors.surfaceSelected else Color.Transparent)
+                            .border(BorderStroke(1.dp, if (isSelected) Jard.colors.accent else Jard.colors.line))
+                            .clickable { s.selectVolume(vol.id) }
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                T(vol.label, weight = FontWeight.SemiBold)
+                                if (vol.total > 0) {
+                                    Num("${ltr(sizeText(vol.used))} / ${ltr(sizeText(vol.total))}", size = 12, color = Jard.colors.inkQuiet)
+                                } else if (vol.root != null) {
+                                    Num(vol.root.path, size = 12, color = Jard.colors.inkQuiet)
+                                }
+                            }
+                            if (canDirect) {
+                                Btn("فحص", { s.startScan(volumeId = vol.id) }, kind = if (isSelected) BtnKind.Primary else BtnKind.Secondary)
+                            } else {
+                                Btn("تحديد ↗", {
+                                    val intent = Device.openDocumentTreeIntent(context, vol.id)
+                                    if (intent != null) pickVolumeIntent.launch(intent) else pickTree.launch(null)
+                                })
+                            }
+                        }
+                        if (vol.total > 0) {
+                            ShareBar(ratio, if (vol.isPrimary) JardData.d1 else JardData.d2, height = 6.dp)
+                        }
+                    }
+                }
+            }
+        }
         val forecast = remember(resumed) { app.jard.engine.PredictiveStorage.predict(context) }
         if (forecast.status == app.jard.engine.AndroidDepletionStatus.CriticalBurn && forecast.estimatedDaysRemaining != null) {
             Note("⚠️ استهلاك حرج: المساحة ستنفد خلال ${forecast.estimatedDaysRemaining} يوماً.", Jard.colors.statusSerious, "تنظيف") { s.page = Page.Clean }
@@ -200,7 +256,12 @@ fun HomeScreen(s: AppState, resumed: Int) {
 @Composable
 fun PermissionScreen(s: AppState, resumed: Int) {
     val context = LocalContext.current
+    LaunchedEffect(resumed) { s.refreshVolumes() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) s.addPicked(uri) }
+    val pickVolume = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val uri = res.data?.data
+        if (uri != null) s.addPicked(uri)
+    }
     var asked by remember { mutableStateOf(0) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { asked++ }
     val has = remember(resumed, asked) { Device.hasAllFiles(context) }
@@ -210,7 +271,7 @@ fun PermissionScreen(s: AppState, resumed: Int) {
     Page {
         if (has) {
             Title("الوصول إلى الملفات")
-            Note("الوصول لكل الملفات مفعّل، والفحص العادي يشمل التخزين كله.", Jard.colors.statusGood)
+            Note("الوصول لكل الملفات مفعّل، ويشمل التخزين الداخلي وكروت الذاكرة الخارجية المتاحة.", Jard.colors.statusGood)
         } else {
             Title("ليش نحتاج الوصول لكل الملفات؟")
             T("لنحسب حجم كل مجلد، لازم نقرأ أسماء وأحجام الملفات. الفحص والتنظيف محليان بالكامل، ولا نفتح محتوى أي ملف.", color = Jard.colors.inkQuiet)
@@ -236,6 +297,17 @@ fun PermissionScreen(s: AppState, resumed: Int) {
                 Num(uri.lastPathSegment?.substringAfterLast(':').orEmpty().ifEmpty { "/" }, Modifier.weight(1f))
                 Btn("إزالة", { s.removePicked(uri) })
             }
+        }
+        for (vol in s.volumes.filter { it.isRemovable }) {
+            Btn("فحص مباشر لـ ${vol.label}", {
+                if (has && vol.root?.canRead() == true) {
+                    s.page = Page.None
+                    s.startScan(volumeId = vol.id)
+                } else {
+                    val intent = Device.openDocumentTreeIntent(context, vol.id)
+                    if (intent != null) pickVolume.launch(intent) else pick.launch(null)
+                }
+            }, Modifier.fillMaxWidth())
         }
         Btn("إضافة مجلد", { pick.launch(null) }, Modifier.fillMaxWidth())
         if (s.picked.isNotEmpty()) Btn("فحص المجلدات المختارة", { s.startScan(pickedOnly = true) }, Modifier.fillMaxWidth(), BtnKind.Primary)
@@ -263,7 +335,7 @@ fun ScanScreen(s: AppState) {
     val pct = (p.bytes.get() * 100 / used).coerceAtMost(99).toInt()
     Page {
         Title(if (p.paused.get()) "الفحص متوقف مؤقتاً" else "جارٍ الفحص")
-        Muted(if (whole) "التخزين الداخلي" else "المجلدات المختارة")
+        Muted(if (whole) s.activeScanLabel else "المجلدات المختارة")
         if (whole) {
             Num("$pct%", size = 72)
             ShareBar(pct / 100f, JardData.d2, height = 20.dp)
@@ -350,6 +422,19 @@ fun FilesScreen(s: AppState) {
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (s.volumes.size > 1 && folder == 0) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (vol in s.volumes) {
+                    val active = vol.id == s.activeVolume().id && tree.root.location == vol.root?.path
+                    Btn(
+                        vol.label,
+                        { s.startScan(volumeId = vol.id) },
+                        kind = if (active) BtnKind.Primary else BtnKind.Secondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Title(if (folder == 0) "الملفات" else parent.name)

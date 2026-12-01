@@ -35,7 +35,7 @@ promises:
   - Three numbers per folder: apparent size, size on disk, and what isn't counted
   - No invented "health scores": readings as the system reports them
   - Local scans, cleaning, and on-device search work completely offline; internet access is used only for the optional user-keyed Gemini Agent (and opt-in Desktop update/VirusTotal checks)
-status: Version 0.1.8 (Agent Multi-Turn Fix, Quarantine Safety, Tree & Telemetry Audit)
+status: Version 0.1.9 (Android microSD & USB OTG Storage Support)
 ```
 
 ## Download

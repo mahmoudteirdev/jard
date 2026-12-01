@@ -22,12 +22,13 @@ object GhostFiles {
         val now = System.currentTimeMillis()
         val minAgeMs = minDays.toLong() * 86_400_000L
 
-        val roots = listOfNotNull(
+        val externalRoots = Device.volumes(context).filter { it.isRemovable }.mapNotNull { it.root }
+        val roots = (listOfNotNull(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
             File("/storage/emulated/0/Download"),
             File("/storage/emulated/0/Downloads"),
-        ).filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
+        ) + externalRoots).filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
 
         val visited = mutableSetOf<String>()
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -144,8 +145,10 @@ fun GuestBanner(s: AppState) {
 /** The beginner's home: one sentence on how the phone is, and four ways to go. */
 @Composable
 fun SimpleHome(s: AppState) {
+    LaunchedEffect(Unit) { s.refreshVolumes() }
     val tree = s.tree
     val storage = s.storage
+    val external = s.volumes.firstOrNull { it.isRemovable }
     val percent = if (storage.total > 0) storage.used * 100 / storage.total else 0
     val biggest = remember(tree, s.version) {
         tree?.let { t -> kindTotals(t).firstOrNull { it.first != FileKind.Other }?.first?.label }
@@ -169,6 +172,9 @@ fun SimpleHome(s: AppState) {
         )
         if (s.scanError != null) Note(s.scanError!!, Jard.colors.statusSerious)
         BigAction("نظّف الهاتف", "نقترح عليك ملفات، وأنت تختار", primary = true) { if (s.tree == null) s.startScan() else s.page = Page.Clean }
+        if (external != null) {
+            BigAction("فحص ${external.label}", "تخزين خارجي متصل — افحص الملفات واحمِ مساحتك") { s.startScan(volumeId = external.id) }
+        }
         BigAction("ليش هاتفي بطيء؟", "نفحص ونشرح السبب بكلام بسيط") { s.page = Page.Slow }
         BigAction("هل في شي يقلق؟", "تطبيقات مخفية وصلاحيات حساسة") { s.page = Page.Security }
         BigAction("بدي أشتري أو أبيع هاتف", "تقرير حالة تقدر تشاركه") { s.page = Page.Used }

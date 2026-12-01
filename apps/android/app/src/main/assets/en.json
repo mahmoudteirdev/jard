@@ -990,5 +990,19 @@
  "📁 نقل ملف": "📁 Move file",
  "📂 استعراض مجلد": "📂 List directory",
  "📄 قراءة ملف": "📄 Read file",
- "📝 إنشاء ملف": "📝 Create file"
+ "📝 إنشاء ملف": "📝 Create file",
+ "{} · المساحة المستخدمة": "{} · used space",
+ "الوصول لكل الملفات مفعّل، ويشمل التخزين الداخلي وكروت الذاكرة الخارجية المتاحة.": "All-files access enabled, including internal storage and available external SD cards.",
+ "بطاقة SD": "SD card",
+ "بطاقه الذاكره": "memory card",
+ "تحديد ↗": "Select ↗",
+ "تخزين خارجي متصل — افحص الملفات واحمِ مساحتك": "External storage connected — scan files and reclaim space",
+ "تعذّرت قراءة كرت الذاكرة مباشرةً من النظام؛ أضفه عبر منتقي المجلدات.": "Could not read the memory card directly from the system; add it via the folder picker.",
+ "ذاكره خارجيه": "external storage",
+ "فحص": "Scan",
+ "فحص {}": "Scan {}",
+ "فحص مباشر لـ {}": "Direct scan of {}",
+ "في كرت الذاكرة (SD)": "on SD card",
+ "ميموري": "memory card",
+ "وسائط التخزين المتصلة": "Connected storage"
 }
