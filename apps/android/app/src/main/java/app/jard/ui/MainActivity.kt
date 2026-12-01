@@ -137,7 +137,7 @@ private fun Root(s: AppState, resumed: Int) {
     val isTablet = config.screenWidthDp >= 600
 
     // These show a colour or a test across the whole screen, with nothing around it.
-    val bare = s.page == Page.Scan || s.page == Page.Onboard || s.page == Page.Pixels || s.page == Page.Test
+    val bare = s.page == Page.Scan || s.page == Page.Onboard || s.page == Page.Pixels || s.page == Page.Test || s.page == Page.Agent
 
     if (isTablet) {
         Row(Modifier.fillMaxSize().background(Jard.colors.surfaceBase).safeDrawingPadding()) {

@@ -118,25 +118,28 @@ pub fn predict_depletion(
     let time_span_seconds = last.timestamp.saturating_sub(first.timestamp).max(1);
     let time_span_days = (time_span_seconds as f64) / 86400.0;
 
-    // Detect anomalies / single massive spikes
-    let mut valid_deltas: Vec<f64> = Vec::new();
+    // Require meaningful interval (>= 6 hours) so short bursts don't extrapolate to GB/day
+    let mut weighted_rate_sum = 0.0f64;
+    let mut weight_sum = 0.0f64;
     for window in sorted.windows(2) {
         let dt = (window[1].timestamp.saturating_sub(window[0].timestamp) as f64) / 86400.0;
-        if dt > 0.01 {
+        if dt >= 0.25 {
             let df = (window[0].free_bytes as f64) - (window[1].free_bytes as f64);
-            let rate = df / dt;
-            // Filter extreme single-day spikes > 30% total disk as transient
             let max_nominal_jump = (current_total as f64) * 0.30;
             if df.abs() < max_nominal_jump {
-                valid_deltas.push(rate);
+                let rate = df / dt;
+                weighted_rate_sum += rate * dt;
+                weight_sum += dt;
             }
         }
     }
 
-    let daily_burn_f64: f64 = if !valid_deltas.is_empty() {
-        valid_deltas.iter().sum::<f64>() / (valid_deltas.len() as f64)
+    let daily_burn_f64: f64 = if weight_sum > 0.0 {
+        weighted_rate_sum / weight_sum
+    } else if time_span_days >= 0.25 {
+        ((first.free_bytes as f64) - (last.free_bytes as f64)) / time_span_days
     } else {
-        ((first.free_bytes as f64) - (last.free_bytes as f64)) / time_span_days.max(0.1)
+        0.0
     };
 
     let daily_burn_bytes = daily_burn_f64 as i64;
@@ -148,7 +151,18 @@ pub fn predict_depletion(
 
     let threshold_burn_mb = 50.0; // 50 MB / day is considered normal baseline
 
-    let (status, days, rec_ar, rec_en) = if daily_burn_f64 < -threshold_burn_mb * 1024.0 * 1024.0 {
+    let (status, days, rec_ar, rec_en) = if free_ratio < 0.05 {
+        (
+            DepletionStatus::CriticalBurn,
+            Some(if daily_burn_f64 > threshold_burn_mb * 1024.0 * 1024.0 {
+                (usable_free as f64 / daily_burn_f64).max(1.0) as u32
+            } else {
+                3
+            }),
+            "المساحة الحرة أقل من 5%! يُنصح بتنظيف الملفات فوراً لتجنب توقف النظام.".to_string(),
+            "Free space is under 5%! Immediate cleanup recommended to avoid system degradation.".to_string(),
+        )
+    } else if daily_burn_f64 < -threshold_burn_mb * 1024.0 * 1024.0 {
         // Space is increasing (freeing up space)
         (
             DepletionStatus::FreeingSpace,

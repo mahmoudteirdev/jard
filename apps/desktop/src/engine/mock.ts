@@ -697,6 +697,15 @@ export const mockEngine: Engine = {
     ];
   },
   async moveAgentFile(_from: string, _to: string) {},
+  async quarantineAgentPath(path: string) {
+    return { moved: [path], failed: [], bytesReclaimed: 4096 };
+  },
+  async agentContext() {
+    return "C:\\Users\\Mock";
+  },
+  async openExternalUrl(url: string) {
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
   async queryGeminiApi(_apiKey: string, _payloadJson: string) {
     return JSON.stringify({
       candidates: [{

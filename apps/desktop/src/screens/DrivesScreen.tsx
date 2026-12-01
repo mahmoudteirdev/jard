@@ -51,7 +51,7 @@ export function DrivesScreen({ drives, session }: { drives: Drive[]; session: Se
               {d.ready ? (
                 <>
                   <div className="track"><div className="fill" style={{ width: `${percent(used, d.total)}%` }} /></div>
-                  <div className="num small" style={{ textAlign: "right" }}>{size(used, unit)} / {size(d.total, unit)}</div>
+                  <div className="num small" style={{ textAlign: "end" }}>{size(used, unit)} / {size(d.total, unit)}</div>
                   <div className="muted small">{last ? `آخر فحص ${ago(last.savedAt * 1000)}` : "لم يُفحص بعد"}</div>
                   <div className="actions-row">
                     <button type="button" className="btn" onClick={() => scan(d.root, d)} aria-label={`افحص ${d.root}`}>افحص</button>

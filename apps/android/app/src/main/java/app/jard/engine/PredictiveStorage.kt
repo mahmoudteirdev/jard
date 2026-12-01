@@ -104,29 +104,31 @@ object PredictiveStorage {
             )
         }
 
-        // Regression across snapshots
+        // Time-weighted regression over >= 6 hour windows so brief download spikes don't exaggerate burnout
         val first = snapshots.first()
         val latest = snapshots.last()
         val spanDays = (latest.timestampMs - first.timestampMs).toDouble() / 86_400_000.0
 
-        val validDeltas = mutableListOf<Double>()
+        var weightedRateSum = 0.0
+        var weightSum = 0.0
         for (i in 0 until snapshots.size - 1) {
             val a = snapshots[i]
             val b = snapshots[i + 1]
             val dt = (b.timestampMs - a.timestampMs).toDouble() / 86_400_000.0
-            if (dt > 0.01) {
+            if (dt >= 0.25) {
                 val df = (a.freeBytes - b.freeBytes).toDouble()
-                val rate = df / dt
-                if (abs(df) < total * 0.30) { // filter extreme single-day jump > 30%
-                    validDeltas.add(rate)
+                if (abs(df) < total * 0.30) {
+                    val rate = df / dt
+                    weightedRateSum += rate * dt
+                    weightSum += dt
                 }
             }
         }
 
-        val dailyBurn = if (validDeltas.isNotEmpty()) {
-            validDeltas.sum() / validDeltas.size.toDouble()
-        } else {
-            (first.freeBytes - latest.freeBytes).toDouble() / spanDays.coerceAtLeast(0.1)
+        val dailyBurn = when {
+            weightSum > 0.0 -> weightedRateSum / weightSum
+            spanDays >= 0.25 -> (first.freeBytes - latest.freeBytes).toDouble() / spanDays
+            else -> 0.0
         }
 
         val velocityMb = dailyBurn / (1024.0 * 1024.0)
@@ -136,6 +138,17 @@ object PredictiveStorage {
         val thresholdBurnMb = 40.0 // 40 MB / day baseline threshold
 
         val (status, days, recAr, recEn) = when {
+            freeRatio < 0.05 -> {
+                val d = if (dailyBurn > thresholdBurnMb * 1024.0 * 1024.0) {
+                    (usableFree.toDouble() / dailyBurn).coerceAtLeast(1.0).toInt()
+                } else 3
+                Quadruple(
+                    AndroidDepletionStatus.CriticalBurn,
+                    d,
+                    "المساحة الحرة أقل من 5%! يُنصح بتنظيف الملفات فوراً لتجنب بطء الهاتف.",
+                    "Free space is under 5%! Immediate cleanup recommended to avoid phone slowdown."
+                )
+            }
             dailyBurn < -thresholdBurnMb * 1024.0 * 1024.0 -> {
                 Quadruple(
                     AndroidDepletionStatus.FreeingSpace,

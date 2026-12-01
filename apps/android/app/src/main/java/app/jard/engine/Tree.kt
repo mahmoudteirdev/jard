@@ -1,5 +1,7 @@
 package app.jard.engine
 
+import java.io.File
+
 /**
  * The same shape as the desktop engine: a flat list where a child always comes after its parent,
  * so totals add up in one backward pass, and every folder has apparent size and size on disk.
@@ -137,8 +139,27 @@ fun protectedReason(tree: ScanTree, n: FileNode): String? {
     if (n.parent < 0) return "التخزين كله: اختر ما بداخله."
     if (n.isLink) return "اختصار يشير لمكان آخر."
     if (n.name == QUARANTINE_DIR) return "ملفات الحجر المؤقت نفسها."
+    var ancestor = n.parent
+    while (ancestor >= 0) {
+        if (tree.nodes[ancestor].name == QUARANTINE_DIR) return "ملفات الحجر المؤقت نفسها."
+        ancestor = tree.nodes[ancestor].parent
+    }
     val atTop = n.parent == 0 && tree.scope == ScanTree.Scope.AllFiles
     if (atTop && n.name.lowercase() in ROOT_FOLDERS) return "مجلد أساسي والتطبيقات تتوقع وجوده. اختر ما بداخله."
+    return null
+}
+
+/** Protection check for standalone file actions (Ghost Files / AI Query) outside a ScanTree. */
+fun protectedFileReason(file: File, storageRoot: File? = null): String? {
+    if (file.name == QUARANTINE_DIR) return "ملفات الحجر المؤقت نفسها."
+    var cur: File? = file.parentFile
+    while (cur != null) {
+        if (cur.name == QUARANTINE_DIR) return "ملفات الحجر المؤقت نفسها."
+        cur = cur.parentFile
+    }
+    if (storageRoot != null && file.parentFile?.absolutePath == storageRoot.absolutePath) {
+        if (file.name.lowercase() in ROOT_FOLDERS) return "مجلد أساسي والتطبيقات تتوقع وجوده. اختر ما بداخله."
+    }
     return null
 }
 

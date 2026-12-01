@@ -56,11 +56,11 @@
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-        <receiver android:name=".engine.LargeWidget" android:exported="false" android:label="@string/widget_large">
+        <receiver android:name=".engine.LargeWidget" android:exported="true" android:label="@string/widget_large">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_large" />
         </receiver>
-        <receiver android:name=".engine.SmallWidget" android:exported="false" android:label="@string/widget_small">
+        <receiver android:name=".engine.SmallWidget" android:exported="true" android:label="@string/widget_small">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_small" />
         </receiver>

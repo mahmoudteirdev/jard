@@ -58,6 +58,7 @@ object Scanner {
                 continue
             }
             for (f in entries) {
+                if (f.name == QUARANTINE_DIR) continue
                 val st = try {
                     Os.lstat(f.path)
                 } catch (_: Exception) {
@@ -98,11 +99,16 @@ object Scanner {
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
         for (tree in trees) {
+            if (progress.cancelled.get()) {
+                stopped = true
+                break
+            }
             val rootDoc = DocumentsContract.getTreeDocumentId(tree)
             val top = FileNode(nodes.size, rootDoc.substringAfterLast(':').ifEmpty { rootDoc }, 0, true,
                 DocumentsContract.buildDocumentUriUsingTree(tree, rootDoc).toString())
             nodes.add(top)
             nodes[0].children.add(top.id)
+            val seenDocs = HashSet<String>().apply { add(rootDoc) }
             val stack = ArrayDeque<Pair<Int, String>>()
             stack.addLast(top.id to rootDoc)
             while (stack.isNotEmpty()) {
@@ -133,9 +139,12 @@ object Scanner {
                 }
                 cursor.use { c ->
                     while (c.moveToNext()) {
-                        val childDoc = c.getString(0)
+                        val childDoc = c.getString(0) ?: continue
+                        val displayName = c.getString(1) ?: childDoc
+                        if (displayName == QUARANTINE_DIR) continue
                         val isDir = c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR
-                        val n = FileNode(nodes.size, c.getString(1) ?: childDoc, id, isDir,
+                        if (isDir && !seenDocs.add(childDoc)) continue
+                        val n = FileNode(nodes.size, displayName, id, isDir,
                             DocumentsContract.buildDocumentUriUsingTree(tree, childDoc).toString())
                         if (!isDir) {
                             n.apparent = c.getLong(3)
@@ -151,6 +160,7 @@ object Scanner {
                     }
                 }
             }
+            if (stopped && progress.cancelled.get()) break
         }
         val out = ScanTree(nodes, "المجلدات المختارة", stopped, ScanTree.Scope.Picked)
         out.rollUp()

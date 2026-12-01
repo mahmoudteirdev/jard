@@ -66,10 +66,17 @@ class AppState(private val context: Context) {
     var proKey by mutableStateOf<String?>(null)
     var rootOn by mutableStateOf(prefs.getBoolean("root", false))
     var geminiApiKey by mutableStateOf(prefs.getString("gemini_api_key", "").orEmpty())
+    var agentMessages by mutableStateOf(defaultAgentMessages())
+    var agentApiHistory by mutableStateOf<List<app.jard.engine.GeminiTurn>>(emptyList())
 
     fun saveGeminiApiKey(key: String) {
         geminiApiKey = key.trim()
         prefs.edit().putString("gemini_api_key", geminiApiKey).apply()
+    }
+
+    fun resetAgentChat() {
+        agentMessages = defaultAgentMessages()
+        agentApiHistory = emptyList()
     }
 
     /** What the Explain, Test and ShopReport pages are showing. */

@@ -175,13 +175,20 @@ legend { padding: 0 6px; font-weight: 700; }
   width: 3px;
   height: 52px;
   background: var(--line-strong);
-  border-radius: 2px;
+  border-radius: 0;
   transition: all 0.15s;
 }
 .splitter-bar:hover .splitter-handle, .splitter-bar[data-dragging="true"] .splitter-handle {
   background: var(--accent);
   width: 5px;
   height: 72px;
+}
+@media (max-width: 859px) {
+  .panes > .list, .panes > .map {
+    flex: 1 1 100% !important;
+    max-width: 100% !important;
+  }
+  .splitter-bar { display: none; }
 }
 
 .layout-bar { display: flex; align-items: center; justify-content: flex-end; margin-bottom: 8px; }
@@ -191,7 +198,7 @@ legend { padding: 0 6px; font-weight: 700; }
   font-size: 13px; font-weight: 500; padding: 4px 10px; cursor: pointer; transition: all 0.15s;
 }
 .preset-btn:hover { background: var(--surface-hover); color: var(--ink); }
-.preset-btn.active { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 700; }
+.preset-btn.active { background: var(--accent); color: var(--accent-on); border-color: var(--accent); font-weight: 700; }
 
 .tree-container { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .tree-toolbar {

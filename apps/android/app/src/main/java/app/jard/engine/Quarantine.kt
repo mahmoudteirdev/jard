@@ -39,8 +39,9 @@ object Retention {
 class QuarantineStore(private val context: Context) {
     private val index = File(context.filesDir, "quarantine.json")
     private val log = File(context.filesDir, "log.txt")
+    private val lock = Any()
 
-    fun list(): List<QuarantineItem> {
+    fun list(): List<QuarantineItem> = synchronized(lock) {
         if (!index.exists()) return emptyList()
         return try {
             val a = JSONArray(index.readText())
@@ -72,7 +73,7 @@ class QuarantineStore(private val context: Context) {
     }
 
     /** The move is a rename on the same storage, so it happens whole or not at all. */
-    fun move(tree: ScanTree, n: FileNode): MoveResult {
+    fun move(tree: ScanTree, n: FileNode): MoveResult = synchronized(lock) {
         protectedReason(tree, n)?.let { return MoveResult.Failed(it) }
         val now = System.currentTimeMillis() / 1000
         val id = "$now-${System.nanoTime()}"
@@ -86,6 +87,38 @@ class QuarantineStore(private val context: Context) {
             },
             onFailure = { MoveResult.Failed(it.message ?: "تعذّر النقل") },
         )
+    }
+
+    /** Moves a standalone file or empty folder (e.g. Ghost Files / AI Search) safely to 30-day Quarantine. */
+    fun moveStandaloneFile(source: File): MoveResult = synchronized(lock) {
+        val extRoot = Environment.getExternalStorageDirectory()
+        protectedFileReason(source, extRoot)?.let { return MoveResult.Failed(it) }
+        if (!source.exists()) return MoveResult.Failed("لم يعد موجوداً في مكانه.")
+        val symlink = runCatching {
+            android.system.OsConstants.S_ISLNK(android.system.Os.lstat(source.path).st_mode)
+        }.getOrDefault(false)
+        if (symlink) return MoveResult.Failed("اختصار يشير لمكان آخر.")
+        if (source.isDirectory && source.list()?.isNotEmpty() == true) {
+            return MoveResult.Failed("المجلد غير فارغ.")
+        }
+
+        val onDisk = runCatching {
+            if (source.isDirectory) 0L else android.system.Os.lstat(source.path).st_blocks * 512L
+        }.getOrElse { if (source.isDirectory) 0L else source.length() }
+
+        val now = System.currentTimeMillis() / 1000
+        val id = "$now-${System.nanoTime()}"
+        val root = File(extRoot, "$QUARANTINE_DIR/$id")
+        if (!root.mkdirs()) return MoveResult.Failed("تعذّر إنشاء الحجر. تأكد من صلاحية الملفات.")
+        val target = File(root, source.name)
+        if (!source.renameTo(target)) {
+            root.delete()
+            return MoveResult.Failed("رفض النظام النقل. ممكن يكون الملف مستخدماً أو خارج صلاحيتنا.")
+        }
+        val item = QuarantineItem(id, source.name, source.absolutePath, target.path, null, onDisk, now, now + Retention.SECONDS)
+        save(list() + item)
+        appendLog("نقل إلى الحجر", onDisk)
+        MoveResult.Moved(item)
     }
 
     private fun moveFile(n: FileNode, id: String): Result<Pair<String, String?>> {
@@ -130,7 +163,7 @@ class QuarantineStore(private val context: Context) {
     }
 
     /** Puts an item back. Never overwrites: if something took its place, it comes back with a new name. */
-    fun restore(item: QuarantineItem): String? {
+    fun restore(item: QuarantineItem): String? = synchronized(lock) {
         val done = if (item.held.startsWith("content://")) restorePicked(item) else restoreFile(item)
         if (done != null) return done
         save(list().filter { it.id != item.id })
@@ -159,17 +192,18 @@ class QuarantineStore(private val context: Context) {
     }
 
     private fun restorePicked(item: QuarantineItem): String? = try {
+        val parentUri = item.parentUri ?: return "تعذّر الاسترجاع."
         val held = Uri.parse(item.held)
         val holder = DocumentsContract.findDocumentPath(context.contentResolver, held)?.path?.dropLast(1)?.lastOrNull()
         val holderUri = holder?.let { DocumentsContract.buildDocumentUriUsingTree(held, it) }
-        val parent = Uri.parse(item.parentUri)
+        val parent = Uri.parse(parentUri)
         if (holderUri == null || DocumentsContract.moveDocument(context.contentResolver, held, holderUri, parent) == null) "تعذّر الاسترجاع." else null
     } catch (e: Exception) {
         e.message ?: "تعذّر الاسترجاع."
     }
 
     /** Deletes an item for good. This frees the space and cannot be undone. */
-    fun delete(item: QuarantineItem): String? {
+    fun delete(item: QuarantineItem): String? = synchronized(lock) {
         val ok = if (item.held.startsWith("content://")) {
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(item.held)) }.getOrDefault(false)
         } else {
@@ -186,7 +220,7 @@ class QuarantineStore(private val context: Context) {
     }
 
     /** Deletes what is past its 30 days. Failures wait for the next start. */
-    fun purgeExpired(now: Long = System.currentTimeMillis() / 1000) {
+    fun purgeExpired(now: Long = System.currentTimeMillis() / 1000) = synchronized(lock) {
         for (i in list().filter { it.expiresAt <= now }) delete(i)
     }
 
@@ -195,10 +229,11 @@ class QuarantineStore(private val context: Context) {
     }
 
     /** Newest first. Counts and sizes only, never file names. */
-    fun history(limit: Int = 30): List<Triple<Long, String, Long>> =
+    fun history(limit: Int = 30): List<Triple<Long, String, Long>> = synchronized(lock) {
         if (!log.exists()) emptyList()
         else log.readLines().mapNotNull { l ->
             val p = l.split('\t')
             if (p.size == 3) Triple(p[0].toLong(), p[1], p[2].toLong()) else null
         }.asReversed().take(limit)
+    }
 }

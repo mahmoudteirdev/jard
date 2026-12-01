@@ -330,7 +330,7 @@ export function SecurityScreen() {
         )}
         {list.map((p) => (
           <div key={`${p.address}:${p.port}`} className="line-item quarantine-row">
-            <span className="num" style={{ width: 60, textAlign: "right" }}>{p.port}</span>
+            <span className="num" style={{ width: 60, textAlign: "end" }}>{p.port}</span>
             <bdi className="grow">{p.process ?? "غير معروف"}</bdi>
             <span className="path label muted">{p.address}</span>
             <strong className={isLocal(p.address) ? "safety-safe small" : "safety-careful small"}>{isLocal(p.address) ? "محلي فقط" : "راجعه"}</strong>

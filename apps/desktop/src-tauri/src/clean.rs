@@ -555,14 +555,12 @@ pub(crate) async fn scan_dev_bloat(roots: Option<Vec<PathBuf>>) -> Result<Vec<ja
         let roots = roots.unwrap_or_else(|| {
             let mut list = Vec::new();
             if let Some(user) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-                let code_sub = user.join("Coding");
-                if code_sub.is_dir() { list.push(code_sub); }
-                let src_sub = user.join("source");
-                if src_sub.is_dir() { list.push(src_sub); }
-                let proj_sub = user.join("Projects");
-                if proj_sub.is_dir() { list.push(proj_sub); }
-                let dev_sub = user.join("dev");
-                if dev_sub.is_dir() { list.push(dev_sub); }
+                for sub in ["Coding", "source", "Projects", "dev"] {
+                    let p = user.join(sub);
+                    if p.is_dir() {
+                        list.push(p);
+                    }
+                }
                 list.push(user);
             }
             if cfg!(windows) {
@@ -570,17 +568,33 @@ pub(crate) async fn scan_dev_bloat(roots: Option<Vec<PathBuf>>) -> Result<Vec<ja
                     let d = format!("{}:\\", drive as char);
                     let p = PathBuf::from(&d);
                     if p.is_dir() {
-                        let coding = p.join("Coding");
-                        if coding.is_dir() { list.push(coding); }
-                        let dev = p.join("dev");
-                        if dev.is_dir() { list.push(dev); }
+                        for sub in ["Coding", "dev"] {
+                            let sp = p.join(sub);
+                            if sp.is_dir() {
+                                list.push(sp);
+                            }
+                        }
                     }
                 }
             }
             if list.is_empty() {
                 list.push(PathBuf::from("."));
             }
-            list
+            // Deduplicate canonicalized roots and drop nested subdirectories of an already listed root
+            let mut canonical: Vec<PathBuf> = Vec::new();
+            for item in list {
+                let c = std::fs::canonicalize(&item).unwrap_or(item);
+                if !canonical.iter().any(|existing| existing == &c) {
+                    canonical.push(c);
+                }
+            }
+            let all_canon = canonical.clone();
+            canonical.retain(|candidate| {
+                !all_canon
+                    .iter()
+                    .any(|other| other != candidate && candidate.starts_with(other))
+            });
+            canonical
         });
         Ok(jard_scan::scan_dev_projects(&roots, 5))
     })
@@ -640,13 +654,19 @@ pub(crate) async fn quarantine_paths(
                     }
                 };
                 let is_dir = meta.is_dir();
-                let apparent = meta.len();
+                let (apparent, on_disk, files) = if is_dir {
+                    jard_scan::dev::measure_folder(&p)
+                } else {
+                    let len = meta.len();
+                    let rounded = if len == 0 { 0 } else { len.div_ceil(4096) * 4096 };
+                    (len, rounded, 1)
+                };
                 Some(Request {
                     path: p,
                     is_dir,
                     apparent,
-                    on_disk: apparent,
-                    files: 1,
+                    on_disk,
+                    files,
                 })
             })
             .collect();

@@ -13,7 +13,8 @@
 على جهازك فقط. نتائج الفحص محفوظة محلياً لتفتح بدون فحص جديد، وتقدر تمسحها أو توقف حفظها من الإعدادات.
 
 ## متى بيطلع شي من جهازك
-- **أندرويد:** أبداً. التطبيق ما عنده إذن الإنترنت أصلاً. إذا شاركت تقريراً، أنت اللي بتبعته من تطبيق تاني.
+- **الفحص والتنظيف والبحث المحلي (ويندوز وأندرويد):** تعمل محلياً على جهازك بدون إرسال أي بيانات أو نتائج فحص. إذا شاركت تقريراً، أنت ترسله بنفسك من تطبيق آخر.
+- **الوكيل الذكي (Google Gemini اختياري):** معطّل حتى تضيف مفتاح Gemini API الخاص بك وترسل طلباً؛ عندها تُرسل محادثة الوكيل فقط إلى واجهة Google Gemini عبر اتصال مشفر (`x-goog-api-key`).
 - **البحث عن التحديثات على الكمبيوتر:** مغلق حتى توافق. لما تفعّله، نقرأ رقم آخر إصدار من GitHub. ما بنرسل بيانات عن جهازك، وGitHub بيشوف عنوان IP كأي اتصال.
 - **VirusTotal على الكمبيوتر:** مغلق حتى تفعّله بمفتاحك. بنرسل بصمة الملف اللي بتختاره، مش الملف نفسه.
 - **ملف التشخيص:** ما بينرسل لحاله. بتشوفه أول، وبتبعته بنفسك إذا بدك. ما فيه أسماء ملفاتك ولا محتواها ولا مفتاح التفعيل.
@@ -39,7 +40,8 @@ Jard scans your files on your own device. It has no accounts, no ads and no trac
 
 **When anything leaves your device.**
 
-- **Android:** never. The app has no internet permission at all. If you share a report, you send it yourself from another app.
+- **Local scans, cleaning, and on-device search (Windows & Android):** stay offline on your device. Scan results and file inventories are never sent anywhere. If you share a report, you send it yourself from another app.
+- **AI Agent (Google Gemini, optional):** off until you provide your own Google Gemini API key and send a prompt; only your agent messages/tool results are sent to the Google Gemini API (`x-goog-api-key`).
 - **Update checks on the computer:** off until you agree. When on, it reads the latest version number from GitHub. No data about your device is sent, and GitHub sees an IP address as with any connection.
 - **VirusTotal on the computer:** off until you turn it on with your own key. It sends the fingerprint of the file you choose, not the file.
 - **The diagnostic file:** never sent by itself. You read it first and send it yourself if you want to. It holds no file names, no contents and no activation key.

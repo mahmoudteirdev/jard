@@ -172,6 +172,7 @@ pub(crate) async fn open_ports() -> Result<Value, String> {
 pub(crate) async fn uninstall_program(key: String) -> Result<(), String> {
     let is_uninstall_key = key.contains("\\CurrentVersion\\Uninstall\\")
         && (key.starts_with("HKEY_LOCAL_MACHINE\\") || key.starts_with("HKEY_CURRENT_USER\\"))
+        && !key.contains("..")
         && !key.contains(['\'', '"', '`', '$', ';', '|', '&', '\n', '\r']);
     if !is_uninstall_key {
         return Err("not an uninstall entry".into());

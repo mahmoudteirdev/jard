@@ -72,46 +72,47 @@ object AiQuery {
             intent = "find_empty_folders"
         }
 
+        val words = fullText.split(Regex("[\\s,،:\"]+")).filter { it.isNotEmpty() }
+        val cleanWords = words.map { it.trim { c -> !c.isLetterOrDigit() } }
+        fun hasWord(vararg candidates: String): Boolean = cleanWords.any { it in candidates }
+
         // 2. Kind detection
         if (fullText.contains("فيديو") || fullText.contains("فيديوهات") || fullText.contains("مقطع") ||
             fullText.contains("مقاطع") || fullText.contains("مسلسل") || fullText.contains("فيلم") ||
-            fullText.contains("افلام") || fullText.contains("video") || fullText.contains("movie") ||
-            fullText.contains("clip")
+            fullText.contains("افلام") || hasWord("video", "videos", "movie", "movies", "clip", "clips")
         ) {
             targetKind = "video"
             kindAr = "مقاطع الفيديو"
             kindEn = "videos"
         } else if (fullText.contains("صور") || fullText.contains("صوره") || fullText.contains("لقط") ||
-            fullText.contains("سكرين") || fullText.contains("خلفي") || fullText.contains("image") ||
-            fullText.contains("photo") || fullText.contains("picture") || fullText.contains("screenshot")
+            fullText.contains("سكرين") || fullText.contains("خلفي") ||
+            hasWord("image", "images", "photo", "photos", "picture", "pictures", "screenshot", "screenshots")
         ) {
             targetKind = "image"
             kindAr = "الصور"
             kindEn = "images"
         } else if (fullText.contains("صوت") || fullText.contains("موسيقى") || fullText.contains("اغاني") ||
-            fullText.contains("اغنيه") || fullText.contains("audio") || fullText.contains("music") ||
-            fullText.contains("song")
+            fullText.contains("اغنيه") || hasWord("audio", "music", "song", "songs")
         ) {
             targetKind = "audio"
             kindAr = "الصوتيات"
             kindEn = "audio files"
-        } else if (fullText.contains("مستند") || fullText.contains("بي دي اف") || fullText.contains("pdf") ||
-            fullText.contains("وورد") || fullText.contains("اكسل") || fullText.contains("doc") ||
-            fullText.contains("sheet") || fullText.contains("كتاب") || fullText.contains("كتب")
+        } else if (fullText.contains("مستند") || fullText.contains("بي دي اف") ||
+            fullText.contains("وورد") || fullText.contains("اكسل") || fullText.contains("كتاب") || fullText.contains("كتب") ||
+            hasWord("pdf", "pdfs", "doc", "docs", "docx", "document", "documents", "sheet", "sheets", "xlsx")
         ) {
             targetKind = "document"
             kindAr = "المستندات"
             kindEn = "documents"
-        } else if (fullText.contains("ارشيف") || fullText.contains("مضغوط") || fullText.contains("zip") ||
-            fullText.contains("rar") || fullText.contains("7z") || fullText.contains("tar") ||
-            fullText.contains("archive") || fullText.contains("compressed")
+        } else if (fullText.contains("ارشيف") || fullText.contains("مضغوط") ||
+            hasWord("zip", "rar", "7z", "tar", "archive", "archives", "compressed")
         ) {
             targetKind = "archive"
             kindAr = "الملفات المضغوطة"
             kindEn = "archives"
         } else if (fullText.contains("برنامج") || fullText.contains("برامج") || fullText.contains("مثبت") ||
-            fullText.contains("تطبيق") || fullText.contains("تنصيب") || fullText.contains("apk") ||
-            fullText.contains("installer") || fullText.contains("app")
+            fullText.contains("تطبيق") || fullText.contains("تنصيب") ||
+            hasWord("apk", "apks", "installer", "installers", "app", "apps")
         ) {
             targetKind = "installer"
             kindAr = "ملفات التثبيت (APK)"
@@ -134,7 +135,6 @@ object AiQuery {
         }
 
         // 4. Size extraction
-        val words = fullText.split(Regex("[\\s,،:\"]+")).filter { it.isNotEmpty() }
         for (i in words.indices) {
             val w = words[i]
             val num = w.toDoubleOrNull()
@@ -173,19 +173,20 @@ object AiQuery {
         }
 
         // 5. Age extraction
+        // 5. Age extraction (check half-year BEFORE "سنه"/"year", and word-safe matching for "old")
         var ageMs: Long? = null
         if (fullText.contains("سنتين") || fullText.contains("2 years")) {
             ageMs = 2L * 365L * 86_400_000L
             ageAr = "أقدم من سنتين"
             ageEn = "older than 2 years"
-        } else if (fullText.contains("سنه") || fullText.contains("عام") || fullText.contains("1 year")) {
-            ageMs = 365L * 86_400_000L
-            ageAr = "أقدم من سنة"
-            ageEn = "older than 1 year"
-        } else if (fullText.contains("6 شهور") || fullText.contains("نص سنه") || fullText.contains("6 months")) {
+        } else if (fullText.contains("6 شهور") || fullText.contains("6 اشهر") || fullText.contains("نص سنه") || fullText.contains("نصف سنه") || fullText.contains("6 months")) {
             ageMs = 180L * 86_400_000L
             ageAr = "أقدم من 6 أشهر"
             ageEn = "older than 6 months"
+        } else if (fullText.contains("سنه") || fullText.contains("عام") || fullText.contains("1 year") || hasWord("year", "years")) {
+            ageMs = 365L * 86_400_000L
+            ageAr = "أقدم من سنة"
+            ageEn = "older than 1 year"
         } else if (fullText.contains("شهرين") || fullText.contains("2 months")) {
             ageMs = 60L * 86_400_000L
             ageAr = "أقدم من شهرين"
@@ -195,7 +196,7 @@ object AiQuery {
             ageAr = "أقدم من 30 يوماً"
             ageEn = "older than 30 days"
         } else if (fullText.contains("قديم") || fullText.contains("مهجور") || fullText.contains("متروك") ||
-            fullText.contains("old") || fullText.contains("stale")
+            hasWord("old", "older", "stale", "abandoned", "unused")
         ) {
             ageMs = 90L * 86_400_000L
             ageAr = "المتروكة منذ 90 يوماً فما فوق"

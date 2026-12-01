@@ -99,9 +99,18 @@ object Automation {
                 notify(c, 2, I18n.tr("انتهى الفحص الأسبوعي"), text)
             }
         }
-        if (weeklyCache(c) && p.getLong("lastAutoCache", 0) < weekAgo && Privileged.level(c) != Access.Normal) {
-            p.edit().putLong("lastAutoCache", now).apply()
-            for (a in c.packageManager.getInstalledApplications(0)) Privileged.clearCache(c, a.packageName)
+        if (weeklyCache(c) && p.getLong("lastAutoCache", 0) < weekAgo) {
+            when (Privileged.level(c)) {
+                Access.Shizuku -> {
+                    p.edit().putLong("lastAutoCache", now).apply()
+                    Privileged.shizukuCommand(c, "pm trim-caches 9999999999")
+                }
+                Access.Root -> {
+                    p.edit().putLong("lastAutoCache", now).apply()
+                    for (a in c.packageManager.getInstalledApplications(0)) Privileged.clearCache(c, a.packageName)
+                }
+                Access.Normal -> Unit
+            }
         }
         JardWidget.refresh(c)
     }

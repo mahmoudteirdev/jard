@@ -64,6 +64,7 @@ export function Treemap(props: {
   items: MapItem[];
   unit: Unit;
   selectedId: number | null;
+  onSelect?: (item: MapItem) => void;
   onActivate: (item: MapItem) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -95,14 +96,18 @@ export function Treemap(props: {
 
         // Render nested sub-blocks if available and rect is large enough
         const hasChildren = !!item.children && item.children.length > 0 && w >= 68 && h >= 56;
+        const handleSingle = (target: MapItem) => (props.onSelect ? props.onSelect(target) : props.onActivate(target));
+        const handleDouble = (target: MapItem) => props.onActivate(target);
+
         if (hasChildren) {
           const subItems = item.children!.filter((c) => c.value > 0);
           const topBarH = 22;
+          // Coordinates inside .sub-cells-container start at (0,0), below .parent-title
           const subRects = squarify(subItems.map((c) => c.value), {
-            x: 2,
-            y: topBarH + 2,
-            w: Math.max(1, w - 4),
-            h: Math.max(1, h - topBarH - 4),
+            x: 1,
+            y: 1,
+            w: Math.max(1, w - 6),
+            h: Math.max(1, h - topBarH - 6),
           });
 
           return (
@@ -119,14 +124,19 @@ export function Treemap(props: {
                 cursor: "pointer",
               }}
               title={text}
-              onClick={() => props.onActivate(item)}
+              onClick={() => handleSingle(item)}
+              onDoubleClick={() => handleDouble(item)}
             >
               <button
                 type="button"
                 className="parent-title"
                 onClick={(e) => {
                   e.stopPropagation();
-                  props.onActivate(item);
+                  handleSingle(item);
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  handleDouble(item);
                 }}
                 title={text}
               >
@@ -158,7 +168,11 @@ export function Treemap(props: {
                       title={subText}
                       onClick={(e) => {
                         e.stopPropagation();
-                        props.onActivate(sub);
+                        handleSingle(sub);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleDouble(sub);
                       }}
                     >
                       {showSubLabel && (
@@ -186,7 +200,8 @@ export function Treemap(props: {
             style={{ insetInlineStart: r.x, top: r.y, width: w, height: h, background: item.color }}
             title={text}
             aria-label={text}
-            onClick={() => props.onActivate(item)}
+            onClick={() => handleSingle(item)}
+            onDoubleClick={() => handleDouble(item)}
           >
             {label && (
               <>

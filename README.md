@@ -19,7 +19,7 @@
 - **صائد مخلفات المطورين (Dev Bloat):** كشف مجلدات `node_modules` و `target` والبيئات الافتراضية للمشاريع الخاملة.
 - **فاحص عمر الذاكرة (Flash Wear):** قراءة معايير S.M.A.R.T وسجلات نواة لينكس لشريحة التخزين مع اختبار سرعة حقيقي.
 - **صائد الملفات المهجورة (Ghost Files):** كشف مثبتات البرامج والأرشيفات التي فُتحت لمرة واحدة منذ تنزيلها.
-- **عربي أولاً:** مصمم بواجهة عربية أصلية بالكامل (RTL) مع مطابقة تامة 100% للغة الإنجليزية، وبلا أي صلاحية إنترنت على الأندرويد.
+- **عربي أولاً:** مصمم بواجهة عربية أصلية بالكامل (RTL) مع مطابقة تامة 100% للغة الإنجليزية، والفحص والتنظيف محليان بالكامل (ويقتصر الاتصال على وكيل Gemini اختيارياً بمفتاحك الشخصي).
 
 </div>
 
@@ -34,8 +34,8 @@ promises:
   - Protected system paths are refused, whatever is asked
   - Three numbers per folder: apparent size, size on disk, and what isn't counted
   - No invented "health scores": readings as the system reports them
-  - Android has no internet permission, so it can't send anything anywhere
-status: Version 0.1.7 (Native Rust Gemini HTTP Bridge & Auto-Fallback Agent)
+  - Local scans, cleaning, and on-device search work completely offline; internet access is used only for the optional user-keyed Gemini Agent (and opt-in Desktop update/VirusTotal checks)
+status: Version 0.1.8 (Agent Multi-Turn Fix, Quarantine Safety, Tree & Telemetry Audit)
 ```
 
 ## Download
@@ -79,7 +79,7 @@ The Windows files have no code-signing certificate yet, so Windows may warn abou
 **Android**
 
 - Beginner and expert modes, with a plain "what is this?" for files and folders
-- On-Device AI: Natural Language Search and predictive storage exhaustion countdown with zero internet permission
+- On-Device AI: Natural Language Search and predictive storage exhaustion countdown running offline on your device
 - Flash Storage Wear & Health: direct Linux kernel sysfs inspection for eMMC/UFS health and lifetime estimates, paired with real sequential write/read speed benchmarks
 - Ghost Files Hunter: finds stale APKs, archives, and documents in Downloads that were downloaded over a month ago and never opened
 - 7-day battery charging history with daily counts, logged via hardware broadcast events without any persistent background service

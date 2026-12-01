@@ -92,7 +92,13 @@ pub struct Query {
 impl Tree {
     /// Finds nodes by name and filters, largest on disk first.
     pub fn search(&self, q: &Query, limit: usize) -> Vec<&Node> {
+        self.search_in_folder(q, None, limit)
+    }
+
+    /// Finds nodes matching `q` restricted to paths containing `target_folder` before truncation.
+    pub fn search_in_folder(&self, q: &Query, target_folder: Option<&str>, limit: usize) -> Vec<&Node> {
         let text = q.text.trim().to_lowercase();
+        let target_lower = target_folder.map(|s| s.to_lowercase());
         let mut found: Vec<&Node> = self
             .nodes
             .iter()
@@ -101,9 +107,18 @@ impl Tree {
                     return false;
                 }
                 if q.empty_folders {
-                    return n.is_dir
+                    if !(n.is_dir
                         && n.children.is_empty()
-                        && !n.has(flags::DENIED | flags::REPARSE | flags::PARTIAL);
+                        && !n.has(flags::DENIED | flags::REPARSE | flags::PARTIAL))
+                    {
+                        return false;
+                    }
+                    if let Some(ref target) = target_lower {
+                        return self
+                            .display_path(n.id)
+                            .is_some_and(|p| p.to_lowercase().contains(target));
+                    }
+                    return true;
                 }
                 if n.on_disk < q.min_size {
                     return false;
@@ -120,7 +135,15 @@ impl Tree {
                 if q.no_extension && n.name.trim_start_matches('.').contains('.') {
                     return false;
                 }
-                text.is_empty() || n.name.to_lowercase().contains(&text)
+                if !(text.is_empty() || n.name.to_lowercase().contains(&text)) {
+                    return false;
+                }
+                if let Some(ref target) = target_lower {
+                    return self
+                        .display_path(n.id)
+                        .is_some_and(|p| p.to_lowercase().contains(target));
+                }
+                true
             })
             .collect();
         found.sort_by_key(|n| std::cmp::Reverse(n.on_disk));

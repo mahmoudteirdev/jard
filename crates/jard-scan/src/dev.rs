@@ -39,8 +39,8 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Computes apparent and on-disk size for a folder recursively.
-fn measure_folder(path: &Path) -> (u64, u64, u64) {
+/// Computes apparent, on-disk size, and file count for a folder recursively.
+pub fn measure_folder(path: &Path) -> (u64, u64, u64) {
     let mut apparent = 0u64;
     let mut on_disk = 0u64;
     let mut files = 0u64;
@@ -75,54 +75,52 @@ fn measure_folder(path: &Path) -> (u64, u64, u64) {
     (apparent, on_disk, files)
 }
 
+fn file_mtime_secs(p: &Path) -> u64 {
+    fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
+}
+
 /// Finds the most recent modification timestamp in a project root.
 fn get_project_last_modified(project_dir: &Path) -> u64 {
     let mut latest = 0u64;
 
-    // Check git index/HEAD first if present
-    let git_head = project_dir.join(".git").join("HEAD");
-    if let Ok(meta) = fs::metadata(&git_head) {
-        if let Ok(modified) = meta.modified() {
-            if let Ok(d) = modified.duration_since(UNIX_EPOCH) {
-                latest = latest.max(d.as_secs());
-            }
-        }
-    }
+    // Check git HEAD, index, and commit/branch reflog (HEAD itself rarely updates on commits)
+    let git_dir = project_dir.join(".git");
+    latest = latest.max(file_mtime_secs(&git_dir.join("HEAD")));
+    latest = latest.max(file_mtime_secs(&git_dir.join("index")));
+    latest = latest.max(file_mtime_secs(&git_dir.join("logs").join("HEAD")));
 
-    // Check top-level files
-    if let Ok(entries) = fs::read_dir(project_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            // Skip large artifact folders when checking timestamps
-            if name_str == "node_modules"
-                || name_str == "target"
-                || name_str == ".venv"
-                || name_str == "venv"
-                || name_str == ".git"
-            {
-                continue;
-            }
-
-            if let Ok(meta) = entry.metadata() {
-                if let Ok(modified) = meta.modified() {
-                    if let Ok(d) = modified.duration_since(UNIX_EPOCH) {
-                        latest = latest.max(d.as_secs());
-                    }
+    // Inspect top-level files and `src/` source tree timestamps
+    let inspect_dir = |dir: &Path| -> u64 {
+        let mut dir_max = 0u64;
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten().take(200) {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if matches!(
+                    name_str.as_ref(),
+                    "node_modules" | "target" | ".venv" | "venv" | ".git" | "build" | "bin" | "obj" | "dist"
+                ) {
+                    continue;
                 }
+                dir_max = dir_max.max(file_mtime_secs(&entry.path()));
             }
         }
+        dir_max
+    };
+
+    latest = latest.max(inspect_dir(project_dir));
+    let src_dir = project_dir.join("src");
+    if src_dir.is_dir() {
+        latest = latest.max(inspect_dir(&src_dir));
     }
 
     if latest == 0 {
-        if let Ok(meta) = fs::metadata(project_dir) {
-            if let Ok(modified) = meta.modified() {
-                if let Ok(d) = modified.duration_since(UNIX_EPOCH) {
-                    return d.as_secs();
-                }
-            }
-        }
-        now_secs()
+        let root_m = file_mtime_secs(project_dir);
+        if root_m == 0 { now_secs() } else { root_m }
     } else {
         latest
     }
@@ -130,64 +128,106 @@ fn get_project_last_modified(project_dir: &Path) -> u64 {
 
 type ArtifactSpec = (&'static str, &'static str, &'static str);
 
-/// Inspects a directory to check if it represents a known developer project and returns its artifact specs.
+/// Inspects a directory across supported ecosystems (including polyglot repos) and merges cleanable artifacts.
 fn inspect_project(dir: &Path) -> Option<(String, Vec<ArtifactSpec>)> {
     let has_file = |name: &str| dir.join(name).is_file();
+    let has_ext = |ext: &str| {
+        fs::read_dir(dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case(ext)))
+    };
+
+    let mut kinds: Vec<&'static str> = Vec::new();
+    let mut specs: Vec<ArtifactSpec> = Vec::new();
+    let mut seen_art: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
+    let mut push_art = |spec: ArtifactSpec| {
+        if seen_art.insert(spec.0) {
+            specs.push(spec);
+        }
+    };
 
     if has_file("package.json") {
-        Some((
-            "Node".to_string(),
-            vec![
-                ("node_modules", "npm prune / rm -rf", "npm install"),
-                (".next", "rm -rf .next", "npm run build"),
-                (".nuxt", "rm -rf .nuxt", "npm run build"),
-                (".turbo", "rm -rf .turbo", "turbo build"),
-                ("dist", "rm -rf dist", "npm run build"),
-            ],
-        ))
-    } else if has_file("Cargo.toml") {
-        Some((
-            "Rust".to_string(),
-            vec![("target", "cargo clean", "cargo build")],
-        ))
-    } else if has_file("pyproject.toml")
+        kinds.push("Node");
+        for spec in [
+            ("node_modules", "npm prune / rm -rf", "npm install"),
+            (".next", "rm -rf .next", "npm run build"),
+            (".nuxt", "rm -rf .nuxt", "npm run build"),
+            (".turbo", "rm -rf .turbo", "turbo build"),
+            ("dist", "rm -rf dist", "npm run build"),
+        ] {
+            push_art(spec);
+        }
+    }
+    if has_file("Cargo.toml") {
+        kinds.push("Rust");
+        push_art(("target", "cargo clean", "cargo build"));
+    }
+    if has_file("pyproject.toml")
         || has_file("requirements.txt")
         || has_file("Pipfile")
         || has_file("setup.py")
     {
-        Some((
-            "Python".to_string(),
-            vec![
-                (".venv", "rm -rf .venv", "python -m venv .venv"),
-                ("venv", "rm -rf venv", "python -m venv venv"),
-                ("__pycache__", "rm -rf __pycache__", "python"),
-                (".pytest_cache", "rm -rf .pytest_cache", "pytest"),
-            ],
-        ))
-    } else if has_file("build.gradle") || has_file("build.gradle.kts") || has_file("pom.xml") {
-        Some((
-            "Gradle".to_string(),
-            vec![
-                ("build", "./gradlew clean", "./gradlew build"),
-                (".gradle", "rm -rf .gradle", "./gradlew build"),
-            ],
-        ))
-    } else if has_file("pubspec.yaml") {
-        Some((
-            "Flutter".to_string(),
-            vec![
-                (".dart_tool", "flutter clean", "flutter pub get"),
-                ("build", "flutter clean", "flutter build"),
-            ],
-        ))
-    } else {
+        kinds.push("Python");
+        for spec in [
+            (".venv", "rm -rf .venv", "python -m venv .venv"),
+            ("venv", "rm -rf venv", "python -m venv venv"),
+            ("__pycache__", "rm -rf __pycache__", "python"),
+            (".pytest_cache", "rm -rf .pytest_cache", "pytest"),
+        ] {
+            push_art(spec);
+        }
+    }
+    if has_file("build.gradle") || has_file("build.gradle.kts") {
+        kinds.push("Gradle");
+        for spec in [
+            ("build", "./gradlew clean", "./gradlew build"),
+            (".gradle", "rm -rf .gradle", "./gradlew build"),
+        ] {
+            push_art(spec);
+        }
+    }
+    if has_file("pom.xml") {
+        kinds.push("Maven");
+        push_art(("target", "mvn clean", "mvn compile"));
+    }
+    if has_file("pubspec.yaml") {
+        kinds.push("Flutter");
+        for spec in [
+            (".dart_tool", "flutter clean", "flutter pub get"),
+            ("build", "flutter clean", "flutter build"),
+        ] {
+            push_art(spec);
+        }
+    }
+    if has_file("go.mod") {
+        kinds.push("Go");
+        push_art(("vendor", "rm -rf vendor", "go mod vendor"));
+        push_art(("bin", "rm -rf bin", "go build ./..."));
+    }
+    if has_ext("csproj") || has_ext("fsproj") || has_ext("sln") {
+        kinds.push("DotNet");
+        push_art(("bin", "dotnet clean", "dotnet build"));
+        push_art(("obj", "dotnet clean", "dotnet restore"));
+    }
+    if has_file("composer.json") {
+        kinds.push("Php");
+        push_art(("vendor", "rm -rf vendor", "composer install"));
+    }
+
+    if kinds.is_empty() {
         None
+    } else {
+        Some((kinds[0].to_string(), specs))
     }
 }
 
 /// Scans given directory roots for developer projects and their cleanable artifacts.
 pub fn scan_dev_projects(roots: &[PathBuf], max_depth: usize) -> Vec<DevProject> {
     let mut results = Vec::new();
+    let mut seen_dirs: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     let current_time = now_secs();
 
     for root in roots {
@@ -199,6 +239,10 @@ pub fn scan_dev_projects(roots: &[PathBuf], max_depth: usize) -> Vec<DevProject>
 
         while let Some((dir, depth)) = queue.pop() {
             if depth > max_depth {
+                continue;
+            }
+            let canon = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if !seen_dirs.insert(canon) {
                 continue;
             }
 

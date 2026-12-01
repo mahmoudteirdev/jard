@@ -75,46 +75,49 @@ pub fn parse_natural_query(prompt: &str, now_unix: u64) -> ParsedAiQuery {
         intent = "find_empty_folders".to_string();
     }
 
-    // 2. Detect Kind
-    if full_text.contains("فيديو") || full_text.contains("فيديوهات") || full_text.contains("مقطع") 
-        || full_text.contains("مقاطع") || full_text.contains("مسلسل") || full_text.contains("فيلم") 
-        || full_text.contains("افلام") || full_text.contains("video") || full_text.contains("movie") 
-        || full_text.contains("clip") {
+    // 2. Detect Kind (word-safe for short English tokens so "folder"/"docker"/"apple" don't false-match)
+    let has_word = |candidates: &[&str]| -> bool {
+        words.iter().any(|w| {
+            let trimmed = w.trim_matches(|c: char| !c.is_alphanumeric());
+            candidates.contains(&trimmed)
+        })
+    };
+
+    if full_text.contains("فيديو") || full_text.contains("فيديوهات") || full_text.contains("مقطع")
+        || full_text.contains("مقاطع") || full_text.contains("مسلسل") || full_text.contains("فيلم")
+        || full_text.contains("افلام") || has_word(&["video", "videos", "movie", "movies", "clip", "clips"]) {
         detected_kind = Some(Kind::Video);
         kind_label_ar = "مقاطع الفيديو".to_string();
         kind_label_en = "videos".to_string();
-    } else if full_text.contains("صور") || full_text.contains("صوره") || full_text.contains("لقط") 
-        || full_text.contains("سكرين") || full_text.contains("خلفي") || full_text.contains("image") 
-        || full_text.contains("photo") || full_text.contains("picture") || full_text.contains("screenshot") {
+    } else if full_text.contains("صور") || full_text.contains("صوره") || full_text.contains("لقط")
+        || full_text.contains("سكرين") || full_text.contains("خلفي")
+        || has_word(&["image", "images", "photo", "photos", "picture", "pictures", "screenshot", "screenshots"]) {
         detected_kind = Some(Kind::Image);
         kind_label_ar = "الصور".to_string();
         kind_label_en = "images".to_string();
-    } else if full_text.contains("صوت") || full_text.contains("موسيقى") || full_text.contains("اغاني") 
-        || full_text.contains("اغنيه") || full_text.contains("audio") || full_text.contains("music") 
-        || full_text.contains("song") {
+    } else if full_text.contains("صوت") || full_text.contains("موسيقى") || full_text.contains("اغاني")
+        || full_text.contains("اغنيه") || has_word(&["audio", "music", "song", "songs"]) {
         detected_kind = Some(Kind::Audio);
         kind_label_ar = "الملفات الصوتية".to_string();
         kind_label_en = "audio files".to_string();
-    } else if full_text.contains("مستند") || full_text.contains("بي دي اف") || full_text.contains("pdf") 
-        || full_text.contains("وورد") || full_text.contains("اكسل") || full_text.contains("doc") 
-        || full_text.contains("sheet") || full_text.contains("كتاب") || full_text.contains("كتب") {
+    } else if full_text.contains("مستند") || full_text.contains("بي دي اف")
+        || full_text.contains("وورد") || full_text.contains("اكسل") || full_text.contains("كتاب") || full_text.contains("كتب")
+        || has_word(&["pdf", "pdfs", "doc", "docs", "docx", "document", "documents", "sheet", "sheets", "xlsx"]) {
         detected_kind = Some(Kind::Document);
         kind_label_ar = "المستندات".to_string();
         kind_label_en = "documents".to_string();
-    } else if full_text.contains("ارشيف") || full_text.contains("مضغوط") || full_text.contains("zip") 
-        || full_text.contains("rar") || full_text.contains("7z") || full_text.contains("tar") 
-        || full_text.contains("archive") || full_text.contains("compressed") {
+    } else if full_text.contains("ارشيف") || full_text.contains("مضغوط")
+        || has_word(&["zip", "rar", "7z", "tar", "archive", "archives", "compressed"]) {
         detected_kind = Some(Kind::Archive);
         kind_label_ar = "الملفات المضغوطة".to_string();
         kind_label_en = "archives".to_string();
-    } else if full_text.contains("ايزو") || full_text.contains("iso") || full_text.contains("وهمي") {
+    } else if full_text.contains("ايزو") || full_text.contains("وهمي") || has_word(&["iso", "isos"]) {
         detected_kind = Some(Kind::DiskImage);
         kind_label_ar = "صور الأقراص (ISO)".to_string();
         kind_label_en = "disk images (ISO)".to_string();
-    } else if full_text.contains("برنامج") || full_text.contains("برامج") || full_text.contains("مثبت") 
-        || full_text.contains("تطبيق") || full_text.contains("تنصيب") || full_text.contains("installer") 
-        || full_text.contains("setup") || full_text.contains("exe") || full_text.contains("apk") 
-        || full_text.contains("app") {
+    } else if full_text.contains("برنامج") || full_text.contains("برامج") || full_text.contains("مثبت")
+        || full_text.contains("تطبيق") || full_text.contains("تنصيب")
+        || has_word(&["installer", "installers", "setup", "exe", "msi", "apk", "app", "apps"]) {
         detected_kind = Some(Kind::Installer);
         kind_label_ar = "البرامج والمثبتات".to_string();
         kind_label_en = "installers & apps".to_string();
@@ -205,26 +208,29 @@ pub fn parse_natural_query(prompt: &str, now_unix: u64) -> ParsedAiQuery {
     }
 
     // 5. Extract Age / Staleness constraints
-    let has_age_keyword = full_text.contains("اقدم") || full_text.contains("قديم") 
-        || full_text.contains("مهجور") || full_text.contains("متروك") || full_text.contains("ما فتحت") 
-        || full_text.contains("ما لمست") || full_text.contains("قبل") || full_text.contains("older") 
-        || full_text.contains("stale") || full_text.contains("abandoned") || full_text.contains("old") 
-        || full_text.contains("unused");
+    let has_age_word = words.iter().any(|w| {
+        let trimmed = w.trim_matches(|c: char| !c.is_alphanumeric());
+        matches!(trimmed, "old" | "older" | "stale" | "abandoned" | "unused")
+    });
+    let has_age_keyword = full_text.contains("اقدم") || full_text.contains("قديم")
+        || full_text.contains("مهجور") || full_text.contains("متروك") || full_text.contains("ما فتحت")
+        || full_text.contains("ما لمست") || full_text.contains("قبل") || has_age_word;
 
     let mut age_seconds: Option<u64> = None;
 
+    // Check compound half-year phrases BEFORE "سنه"/"year"
     if full_text.contains("سنتين") || full_text.contains("2 years") {
         age_seconds = Some(2 * 365 * 86400);
         age_label_ar = "أقدم من سنتين".to_string();
         age_label_en = "older than 2 years".to_string();
-    } else if full_text.contains("سنه") || full_text.contains("عام") || full_text.contains("1 year") || full_text.contains("year") {
-        age_seconds = Some(365 * 86400);
-        age_label_ar = "أقدم من سنة".to_string();
-        age_label_en = "older than 1 year".to_string();
-    } else if full_text.contains("6 شهور") || full_text.contains("نص سنه") || full_text.contains("6 months") {
+    } else if full_text.contains("6 شهور") || full_text.contains("6 اشهر") || full_text.contains("نص سنه") || full_text.contains("نصف سنه") || full_text.contains("6 months") {
         age_seconds = Some(180 * 86400);
         age_label_ar = "أقدم من 6 أشهر".to_string();
         age_label_en = "older than 6 months".to_string();
+    } else if full_text.contains("سنه") || full_text.contains("عام") || full_text.contains("1 year") || words.contains(&"year") || words.contains(&"years") {
+        age_seconds = Some(365 * 86400);
+        age_label_ar = "أقدم من سنة".to_string();
+        age_label_en = "older than 1 year".to_string();
     } else if full_text.contains("شهرين") || full_text.contains("2 months") {
         age_seconds = Some(60 * 86400);
         age_label_ar = "أقدم من شهرين".to_string();
@@ -237,7 +243,7 @@ pub fn parse_natural_query(prompt: &str, now_unix: u64) -> ParsedAiQuery {
         age_seconds = Some(14 * 86400);
         age_label_ar = "أقدم من أسبوعين".to_string();
         age_label_en = "older than 2 weeks".to_string();
-    } else if full_text.contains("اسبوع") || full_text.contains("week") {
+    } else if full_text.contains("اسبوع") || words.contains(&"week") || words.contains(&"weeks") {
         age_seconds = Some(7 * 86400);
         age_label_ar = "أقدم من أسبوع".to_string();
         age_label_en = "older than 1 week".to_string();
@@ -365,5 +371,19 @@ mod tests {
         assert!(res.query.empty_folders);
         assert_eq!(res.target_folder.as_deref(), Some("Desktop"));
         assert_eq!(res.recognized_intent, "find_empty_folders");
+    }
+
+    #[test]
+    fn avoids_substring_false_positives_and_parses_half_year() {
+        let now = 1700000000;
+        let folder_q = parse_natural_query("videos in folder", now);
+        assert_eq!(folder_q.query.kind, Some(Kind::Video));
+        assert_eq!(folder_q.query.older_than, None);
+
+        let docker_q = parse_natural_query("docker", now);
+        assert_eq!(docker_q.query.kind, None);
+
+        let half_year = parse_natural_query("ملفات من نص سنه", now);
+        assert_eq!(half_year.query.older_than, Some(now - 180 * 86400));
     }
 }

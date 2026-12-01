@@ -120,7 +120,9 @@ object Privileged {
 
     private fun logFile(context: Context) = File(context.filesDir, "commands.json")
 
-    private fun record(context: Context, via: String, command: String) {
+    private val logLock = Any()
+
+    private fun record(context: Context, via: String, command: String) = synchronized(logLock) {
         val list = runCatching { JSONArray(logFile(context).readText()) }.getOrDefault(JSONArray())
         val out = JSONArray()
         for (i in maxOf(0, list.length() - 199) until list.length()) out.put(list.get(i))
@@ -129,7 +131,7 @@ object Privileged {
     }
 
     /** Every command run with extra rights, newest first. */
-    fun history(context: Context): List<Triple<Long, String, String>> {
+    fun history(context: Context): List<Triple<Long, String, String>> = synchronized(logLock) {
         val a = runCatching { JSONArray(logFile(context).readText()) }.getOrDefault(JSONArray())
         return (a.length() - 1 downTo 0).map { i -> a.getJSONObject(i).let { Triple(it.getLong("at"), it.getString("via"), it.getString("cmd")) } }
     }

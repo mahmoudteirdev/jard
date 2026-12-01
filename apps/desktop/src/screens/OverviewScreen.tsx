@@ -17,7 +17,7 @@ interface Action {
 
 /** The one starting point. Everything on it comes from your real results: nothing is shown as a guess. */
 export function OverviewScreen({ session, drives }: { session: Session | null; drives: Drive[] }) {
-  const { unit } = useSettings();
+  const { unit, language } = useSettings();
   const version = useTreeVersion();
   const scanId = session?.phase === "done" ? session.id : null;
   const [temp, setTemp] = useState<Candidate[]>([]);
@@ -64,7 +64,7 @@ export function OverviewScreen({ session, drives }: { session: Session | null; d
       <div className="empty">
         <h1 style={{ fontSize: 26 }}>نظرة عامة</h1>
         <p className="quiet">
-          {session?.phase === "running" ? "الفحص جارٍ. الملخص يظهر هنا حين ينتهي." : "أهلاً بك في جَرد. نفحص أقراصك ونشرح النتائج، وكل شي يبقى على جهازك والبرنامج يعمل بدون إنترنت."}
+          {session?.phase === "running" ? "الفحص جارٍ. الملخص يظهر هنا حين ينتهي." : "أهلاً بك في جَرد. نفحص أقراصك ونشرح النتائج، وكل شيء يبقى على جهازك والفحص والتنظيف يعملان بدون إنترنت."}
         </p>
         <div className="actions">
           <a className="btn btn-primary" href={href(session?.phase === "running" ? "scan" : "storage")}>
@@ -115,7 +115,7 @@ export function OverviewScreen({ session, drives }: { session: Session | null; d
   if (forecast?.status === "critical_burn" && forecast.estimatedDaysRemaining) {
     actions.unshift({
       title: `⚠️ استهلاك حرج: المساحة ستنفد خلال ${forecast.estimatedDaysRemaining} يوماً`,
-      why: forecast.recommendationAr,
+      why: language === "en" ? forecast.recommendationEn : forecast.recommendationAr,
       cta: "خطة الطوارئ",
       to: "cleanup",
     });

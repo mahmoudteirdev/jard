@@ -84,7 +84,7 @@ export function ScanScreen({ session }: { session: Session | null }) {
             <div className="done" />
           </div>
         )}
-        <p className="path small" style={{ textAlign: "right", overflowWrap: "anywhere", minHeight: "1.5em" }}>{p?.current ?? ""}</p>
+        <p className="path small" dir="auto" style={{ textAlign: "start", overflowWrap: "anywhere", minHeight: "1.5em" }}>{p?.current ?? ""}</p>
       </section>
 
       <section aria-label="أرقام الفحص" className="stats">

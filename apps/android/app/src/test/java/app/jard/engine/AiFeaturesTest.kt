@@ -50,4 +50,18 @@ class AiFeaturesTest {
         val norm = AiQuery.normalizeArabic("أَحْمَدُ فِي الْمَدِينَةِ")
         assertEquals("احمد في المدينه", norm)
     }
+
+    @Test
+    fun testWordBoundariesAndHalfYear() {
+        val now = 1700000000000L
+        val folderQuery = AiQuery.parse("videos in folder", now)
+        assertEquals("video", folderQuery.targetKind)
+        assertEquals(null, folderQuery.olderThanMs)
+
+        val dockerQuery = AiQuery.parse("docker", now)
+        assertEquals(null, dockerQuery.targetKind)
+
+        val halfYear = AiQuery.parse("ملفات من نص سنه", now)
+        assertEquals(now - (180L * 86_400_000L), halfYear.olderThanMs)
+    }
 }

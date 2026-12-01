@@ -11,7 +11,7 @@ export function DevCleanerScreen() {
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [selectedArtifacts, setSelectedArtifacts] = useState<Map<string, DevArtifact>>(new Map());
   const [cleaning, setCleaning] = useState(false);
-  const [cleanMessage, setCleanMessage] = useState<string | null>(null);
+  const [cleanMessage, setCleanMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const loadProjects = () => {
     setLoading(true);
@@ -23,7 +23,7 @@ export function DevCleanerScreen() {
         setLoading(false);
       })
       .catch((err) => {
-        console.error(err);
+        setCleanMessage({ kind: "error", text: `تعذر فحص مجلدات المشاريع: ${String(err)}` });
         setLoading(false);
       });
   };
@@ -82,13 +82,14 @@ export function DevCleanerScreen() {
     const paths = Array.from(selectedArtifacts.keys());
     try {
       const result = await engine.quarantinePaths(paths);
-      setCleanMessage(
-        `تم نقل ${result.moved.length} مجلد بنجاح إلى الحجر الصحي الآمن (30 يوماً). تم تحرير ${size(result.bytesReclaimed, unit)}.`
-      );
+      setCleanMessage({
+        kind: "info",
+        text: `تم نقل ${result.moved.length} مجلد بنجاح إلى الحجر الصحي الآمن (30 يوماً). تم تحرير ${size(result.bytesReclaimed, unit)}.`,
+      });
       setSelectedArtifacts(new Map());
       loadProjects();
     } catch (err) {
-      setCleanMessage(`خطأ أثناء التنظيف: ${String(err)}`);
+      setCleanMessage({ kind: "error", text: `خطأ أثناء التنظيف: ${String(err)}` });
     } finally {
       setCleaning(false);
     }
@@ -96,33 +97,32 @@ export function DevCleanerScreen() {
 
   return (
     <div className="dev-cleaner-screen">
-      <div className="head" style={{ marginBottom: 16 }}>
-        <div>
-          <h1 className="title">صائد مجلدات المطورين (Dev Bloat)</h1>
-          <p className="note">
+      <header className="page-head">
+        <div className="title">
+          <h1>صائد مجلدات المطورين (Dev Bloat)</h1>
+          <p className="muted small">
             يكتشف مجلدات البناء والمكتبات المؤقتة (<bdi>node_modules</bdi>، <bdi>target</bdi>، <bdi>.venv</bdi>، <bdi>build</bdi>) للمشاريع غير النشطة، لنقلها بأمان إلى الحجر الصحي دون لمس الكود المصدري.
           </p>
         </div>
-        <div className="actions">
-          <button type="button" className="btn" onClick={loadProjects} disabled={loading || cleaning}>
-            {loading ? "جارٍ الفحص…" : "إعادة الفحص"}
-          </button>
-        </div>
-      </div>
+        <button type="button" className="btn" onClick={loadProjects} disabled={loading || cleaning}>
+          {loading ? "جارٍ الفحص…" : "إعادة الفحص"}
+        </button>
+      </header>
 
       {cleanMessage && (
-        <div className="card safety-clean" style={{ padding: "12px 16px", marginBottom: 16 }}>
-          <strong>{cleanMessage}</strong>
-        </div>
+        <p className={`note ${cleanMessage.kind}`} role={cleanMessage.kind === "error" ? "alert" : "status"} style={{ marginBottom: 16 }}>
+          <span>{cleanMessage.text}</span>
+        </p>
       )}
 
       {/* Controls and filters */}
       <div className="card" style={{ padding: 12, marginBottom: 16 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span className="label muted">البيئة:</span>
             <select
-              className="select"
+              className="input"
+              style={{ width: "auto" }}
               value={filterKind}
               onChange={(e) => setFilterKind(e.target.value)}
             >
@@ -132,11 +132,15 @@ export function DevCleanerScreen() {
               <option value="Python">Python</option>
               <option value="Gradle">Gradle / Android</option>
               <option value="Flutter">Flutter / Dart</option>
+              <option value="Maven">Java / Maven</option>
+              <option value="Go">Go</option>
+              <option value="DotNet">.NET / C#</option>
             </select>
 
             <span className="label muted" style={{ marginInlineStart: 8 }}>الحالة:</span>
             <select
-              className="select"
+              className="input"
+              style={{ width: "auto" }}
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
             >
@@ -167,17 +171,19 @@ export function DevCleanerScreen() {
           style={{
             padding: "12px 16px",
             marginBottom: 16,
-            background: "var(--jard-surface-raised)",
-            border: "1px solid var(--jard-accent)",
+            background: "var(--surface-raised)",
+            border: "1px solid var(--accent)",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
           }}
         >
           <div>
             <strong>تم تحديد {selectedArtifacts.size} مجلد مؤقت.</strong>{" "}
             <span className="muted">المساحة التي ستُحرر:</span>{" "}
-            <strong className="num safety-clean">{size(totalReclaimable, unit)}</strong>
+            <strong className="num safety-safe">{size(totalReclaimable, unit)}</strong>
           </div>
           <button
             type="button"
@@ -206,7 +212,7 @@ export function DevCleanerScreen() {
                 ? "safety-keep"
                 : p.status === "Stale"
                 ? "safety-careful"
-                : "safety-clean";
+                : "safety-safe";
             const statusText =
               p.status === "Abandoned"
                 ? "مهجور (>90 يوم)"
@@ -218,7 +224,7 @@ export function DevCleanerScreen() {
               <div key={p.path} className="card" style={{ padding: 14 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 }}>
                   <div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                       <strong style={{ fontSize: 16 }}>{p.name}</strong>
                       <span className="badge">{p.kind}</span>
                       <span className={`badge ${statusClass}`}>{statusText}</span>
@@ -234,7 +240,7 @@ export function DevCleanerScreen() {
                 </div>
 
                 {/* Artifacts table */}
-                <div className="table-wrap" style={{ borderTop: "1px solid var(--jard-line)", paddingTop: 8 }}>
+                <div className="table-wrap" style={{ borderTop: "1px solid var(--line)", paddingTop: 8 }}>
                   <table className="table" style={{ margin: 0 }}>
                     <thead>
                       <tr>

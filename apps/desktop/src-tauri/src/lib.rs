@@ -460,6 +460,9 @@ pub fn run() {
             agent::read_agent_file,
             agent::list_agent_dir,
             agent::move_agent_file,
+            agent::quarantine_agent_path,
+            agent::agent_context,
+            agent::open_external_url,
             agent::query_gemini_api
         ])
         .run(tauri::generate_context!())

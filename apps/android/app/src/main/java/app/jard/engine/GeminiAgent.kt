@@ -12,27 +12,54 @@ import java.net.URL
 
 data class ToolCall(
     val id: String,
+    val callId: String? = null,
     val name: String,
     val args: Map<String, Any>,
-    val explanation: String
+    val explanation: String,
+    val isDangerous: Boolean = false
+)
+
+sealed class GeminiTurnPart {
+    data class Text(val text: String) : GeminiTurnPart()
+    data class RawJson(val json: JSONObject) : GeminiTurnPart()
+    data class FunctionResponse(
+        val callId: String?,
+        val name: String,
+        val response: JSONObject
+    ) : GeminiTurnPart()
+
+    fun toJson(): JSONObject = when (this) {
+        is Text -> JSONObject().put("text", text)
+        is RawJson -> json
+        is FunctionResponse -> JSONObject().put("functionResponse", JSONObject().apply {
+            if (!callId.isNullOrBlank()) put("id", callId)
+            put("name", name)
+            put("response", response)
+        })
+    }
+}
+
+data class GeminiTurn(
+    val role: String, // "user" or "model"
+    val parts: List<GeminiTurnPart>
 )
 
 data class AgentResponse(
     val text: String,
-    val toolCalls: List<ToolCall>
+    val toolCalls: List<ToolCall>,
+    val rawParts: List<JSONObject>
 )
 
 object GeminiAgent {
 
     private const val SYSTEM_INSTRUCTION = """
-أنت «وكيل جَرد الذكي» (Jard Agent) على نظام أندرويد مع صلاحيات الروت (Root) وتكامل بيئة لينكس (Termux).
-تتميز بالسرعة، الدقة، والأمان التام. تتحدث باللغة العربية بأسلوب واضح ومباشر.
+أنت «وكيل جَرد الذكي» (Jard Agent) على نظام أندرويد مع دعم صلاحيات الروت وتكامل بيئة لينكس (Termux).
+تتميز بالسرعة والدقة والوضوح، وتتحدث بلغة المستخدم (العربية أو الإنجليزية).
 قدراتك:
-1. أوامر Termux: عند طلب تثبيت أو تشغيل أدوات برمجية (مثل Node.js أو Python أو Git أو تشغيل سيرفر ويب محلي)، استخدم أداة execute_termux_command لتشغيل أوامر مثل pkg install nodejs أو node server.js.
-2. أوامر الروت (Root): لإدارة ملفات النظام، تنظيف كاش التطبيقات، أو فحص الذاكرة العميقة، استخدم execute_root_command.
-3. إنشاء الملفات: عند طلب إنشاء موقع أو سكربت، استخدم create_file لكتابة ملفات كاملة (HTML, CSS, JS, Python).
-4. استعراض الملفات: استخدم list_directory لمعاينة الملفات قبل تنظيمها أو نقلها.
-قاعدة الأمان: اشرح دائماً بدقة ما يفعله الأمر، ولماذا تحتاجه.
+1. أوامر Termux: لتثبيت أو تشغيل أدوات برمجية (مثل Node.js أو Python أو Git أو سيرفر محلي)، استخدم execute_termux_command بأوامر غير تفاعلية واضحة (مثل pkg install -y nodejs).
+2. أوامر الروت (Root): لإدارة النظام، فحص المسارات المقفلة، أو المهام المتقدمة، استخدم execute_root_command بحذر واشرح الأثر.
+3. إدارة الملفات: استخدم list_directory و read_file و move_file و create_file للتنظيم أو التطوير. لا تستبدل ملفات موجودة عند النقل.
+4. قاعدة الأمان: اذكر دائماً شرحاً موجزاً ودقيقاً في حقل explanation، ولا تختلق نتائج أدوات لم تُنفذ.
 """
 
     private fun toolsJson(): JSONArray {
@@ -40,12 +67,12 @@ object GeminiAgent {
 
         funcs.put(JSONObject().apply {
             put("name", "execute_termux_command")
-            put("description", "تشغيل أمر داخل بيئة لينكس Termux (مثل: pkg install nodejs, node -v, تشغيل سيرفرات)")
+            put("description", "تشغيل أمر داخل بيئة لينكس Termux (مثل: pkg install -y nodejs, node -v, تشغيل سيرفرات)")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
                 put("properties", JSONObject().apply {
                     put("command", JSONObject().put("type", "STRING").put("description", "الأمر المطلوب تشغيله في Termux"))
-                    put("explanation", JSONObject().put("type", "STRING").put("description", "شرح بالعربية لما يقوم به هذا الأمر"))
+                    put("explanation", JSONObject().put("type", "STRING").put("description", "شرح موجز لما يقوم به هذا الأمر"))
                 })
                 put("required", JSONArray().put("command").put("explanation"))
             })
@@ -53,18 +80,21 @@ object GeminiAgent {
 
         funcs.put(JSONObject().apply {
             put("name", "execute_root_command")
-            put("description", "تشغيل أمر شل بصلاحية الروت الكاملة (su). يُستخدم لإدارة النظام والكاش والمسارات المقفلة.")
+            put("description", "تشغيل أمر شل بصلاحية الروت (su). يُستخدم لإدارة النظام والمسارات المقفلة عند موافقة المستخدم.")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
-                put("properties", JSONObject().put("command", JSONObject().put("type", "STRING").put("description", "أمر الروت"))
-                    .put("explanation", JSONObject().put("type", "STRING").put("description", "شرح وظيفة الأمر والمسارات التي يتعامل معها")))
+                put("properties", JSONObject().apply {
+                    put("command", JSONObject().put("type", "STRING").put("description", "أمر الروت"))
+                    put("explanation", JSONObject().put("type", "STRING").put("description", "شرح وظيفة الأمر والمسارات التي يتعامل معها"))
+                    put("is_dangerous", JSONObject().put("type", "BOOLEAN").put("description", "هل الأمر يعدل أو يحذف بيانات؟"))
+                })
                 put("required", JSONArray().put("command").put("explanation"))
             })
         })
 
         funcs.put(JSONObject().apply {
             put("name", "create_file")
-            put("description", "إنشاء أو كتابة ملف كود أو صفحة ويب على مساحة الهاتف (مثل /sdcard/www/index.html أو في مجلد Termux).")
+            put("description", "إنشاء أو كتابة ملف كود أو صفحة ويب على الهاتف (مثل /sdcard/www/index.html أو داخل مجلد Termux).")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
                 put("properties", JSONObject().apply {
@@ -77,14 +107,42 @@ object GeminiAgent {
         })
 
         funcs.put(JSONObject().apply {
+            put("name", "read_file")
+            put("description", "قراءة محتوى ملف نصي على الهاتف لمعاينته أو مراجعته.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("path", JSONObject().put("type", "STRING").put("description", "المسار الكامل للملف"))
+                    put("explanation", JSONObject().put("type", "STRING").put("description", "سبب قراءة هذا الملف"))
+                })
+                put("required", JSONArray().put("path").put("explanation"))
+            })
+        })
+
+        funcs.put(JSONObject().apply {
             put("name", "list_directory")
             put("description", "استعراض محتويات مجلد على الهاتف لمعرفة ما بداخله.")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
                 put("properties", JSONObject().apply {
-                    put("path", JSONObject().put("type", "STRING").put("description", "مسار المجلد المطلوب استعراضه"))
+                    put("path", JSONObject().put("type", "STRING").put("description", "مسار المجلد المطلوب استعراضه (مثلاً /sdcard/Download)"))
+                    put("explanation", JSONObject().put("type", "STRING").put("description", "سبب استعراض هذا المجلد"))
                 })
-                put("required", JSONArray().put("path"))
+                put("required", JSONArray().put("path").put("explanation"))
+            })
+        })
+
+        funcs.put(JSONObject().apply {
+            put("name", "move_file")
+            put("description", "نقل ملف أو مجلد من مسار إلى مسار جديد لترتيب الملفات دون استبدال ملفات موجودة.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("from", JSONObject().put("type", "STRING").put("description", "المسار الأصلي"))
+                    put("to", JSONObject().put("type", "STRING").put("description", "المسار الجديد"))
+                    put("explanation", JSONObject().put("type", "STRING").put("description", "سبب نقل العنصر"))
+                })
+                put("required", JSONArray().put("from").put("to").put("explanation"))
             })
         })
 
@@ -94,103 +152,175 @@ object GeminiAgent {
     private val CANDIDATE_MODELS = listOf(
         "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
-        "gemini-3-flash-preview",
-        "gemini-3.8-flash",
-        "gemini-flash-latest"
+        "gemini-3-flash-preview"
     )
 
-    suspend fun query(apiKey: String, history: List<Pair<String, String>>): Result<AgentResponse> = withContext(Dispatchers.IO) {
+    private fun postGemini(cleanKey: String, requestJsonString: String): Result<String> {
+        var lastError = ""
+        val retryCodes = setOf(404, 429, 500, 502, 503, 504)
+
+        for (model in CANDIDATE_MODELS) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                conn.setRequestProperty("x-goog-api-key", cleanKey)
+                conn.doOutput = true
+                conn.connectTimeout = 12000
+                conn.readTimeout = 25000
+
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(requestJsonString) }
+
+                val code = conn.responseCode
+                if (code != 200) {
+                    val errText = conn.errorStream?.let {
+                        BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText()
+                    } ?: "HTTP $code"
+                    if ("API_KEY_INVALID" in errText || "PERMISSION_DENIED" in errText) {
+                        return Result.failure(Exception("مفتاح API غير صالح أو غير مفعّل في Google AI Studio."))
+                    }
+                    if (code in retryCodes) {
+                        lastError = "Gemini $model ($code): $errText"
+                        continue
+                    }
+                    return Result.failure(Exception("خطأ من Gemini ($code): $errText"))
+                }
+
+                val responseText = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).readText()
+                return Result.success(responseText)
+            } catch (e: Exception) {
+                lastError = e.message ?: e.toString()
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return Result.failure(Exception(lastError.ifBlank { "تعذر الاتصال بجميع نماذج Gemini." }))
+    }
+
+    suspend fun query(
+        apiKey: String,
+        history: List<GeminiTurn>,
+        contextHint: String = ""
+    ): Result<AgentResponse> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             return@withContext Result.failure(Exception("مفتاح API غير موجود. يرجى إدخال مفتاح Gemini في الإعدادات."))
         }
 
         val contentsArray = JSONArray()
-        for ((role, text) in history) {
+        for (turn in history) {
+            val partsArr = JSONArray()
+            for (p in turn.parts) {
+                partsArr.put(p.toJson())
+            }
             contentsArray.put(JSONObject().apply {
-                put("role", if (role == "user") "user" else "model")
-                put("parts", JSONArray().put(JSONObject().put("text", text)))
+                put("role", if (turn.role == "user") "user" else "model")
+                put("parts", partsArr)
             })
         }
 
+        val sysText = if (contextHint.isBlank()) SYSTEM_INSTRUCTION else "$SYSTEM_INSTRUCTION\n$contextHint"
         val requestBody = JSONObject().apply {
-            put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION))))
+            put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysText))))
             put("contents", contentsArray)
             put("tools", toolsJson())
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.3)
+                put("maxOutputTokens", 8192)
+            })
         }
-        val requestJsonString = requestBody.toString()
 
-        var lastError = ""
+        val rawRes = postGemini(cleanKey, requestBody.toString())
+        val responseText = rawRes.getOrElse { return@withContext Result.failure(it) }
 
-        for (model in CANDIDATE_MODELS) {
-            try {
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.doOutput = true
-                conn.connectTimeout = 15000
-                conn.readTimeout = 30000
+        runCatching {
+            val json = JSONObject(responseText)
+            json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }?.let {
+                return@withContext Result.failure(Exception(it))
+            }
+            json.optJSONObject("promptFeedback")?.optString("blockReason")?.takeIf { it.isNotBlank() }?.let {
+                return@withContext Result.failure(Exception("تم حجب الطلب بواسطة Gemini ($it)."))
+            }
 
-                OutputStreamWriter(conn.outputStream).use { it.write(requestJsonString) }
+            val candidate = json.optJSONArray("candidates")?.optJSONObject(0)
+                ?: return@withContext Result.failure(Exception("لم يصل رد صالح من خوادم Gemini."))
 
-                val code = conn.responseCode
-                if (code == 404 || code == 503) {
-                    val errText = conn.errorStream?.let { BufferedReader(InputStreamReader(it)).readText() } ?: "HTTP $code"
-                    lastError = "Gemini $model ($code): $errText"
+            val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
+            val finishReason = candidate.optString("finishReason", "")
+            if (parts.length() == 0 && finishReason.isNotBlank() && finishReason != "STOP") {
+                return@withContext Result.failure(Exception("انتهى الرد مبكراً بدون محتوى ($finishReason)."))
+            }
+
+            val textBuilder = StringBuilder()
+            val toolCalls = mutableListOf<ToolCall>()
+            val rawParts = mutableListOf<JSONObject>()
+
+            for (i in 0 until parts.length()) {
+                val part = parts.getJSONObject(i)
+                rawParts.add(part)
+
+                if (part.optBoolean("thought", false)) {
                     continue
                 }
-
-                if (code != 200) {
-                    val errorStream = conn.errorStream?.let { BufferedReader(InputStreamReader(it)).readText() } ?: "HTTP $code"
-                    if ("API_KEY_INVALID" in errorStream || "PERMISSION_DENIED" in errorStream) {
-                        return@withContext Result.failure(Exception("مفتاح API غير صالح أو غير مفعل في Google AI Studio."))
-                    }
-                    throw Exception("خطأ من Gemini ($code): $errorStream")
+                if (part.has("text")) {
+                    textBuilder.append(part.optString("text", ""))
                 }
-
-                val responseText = BufferedReader(InputStreamReader(conn.inputStream)).readText()
-                val json = JSONObject(responseText)
-                val candidate = json.optJSONArray("candidates")?.optJSONObject(0) ?: continue
-
-                val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
-                var text = ""
-                val toolCalls = mutableListOf<ToolCall>()
-
-                for (i in 0 until parts.length()) {
-                    val part = parts.getJSONObject(i)
-                    if (part.has("text")) {
-                        text += part.getString("text")
+                if (part.has("functionCall")) {
+                    val fc = part.getJSONObject("functionCall")
+                    val name = fc.getString("name")
+                    val callId = fc.optString("id", "").ifBlank { null }
+                    val argsObj = fc.optJSONObject("args") ?: JSONObject()
+                    val argsMap = mutableMapOf<String, Any>()
+                    val keys = argsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        argsMap[k] = argsObj.get(k)
                     }
-                    if (part.has("functionCall")) {
-                        val fc = part.getJSONObject("functionCall")
-                        val name = fc.getString("name")
-                        val argsObj = fc.optJSONObject("args") ?: JSONObject()
-                        val argsMap = mutableMapOf<String, Any>()
-                        val keys = argsObj.keys()
-                        while (keys.hasNext()) {
-                            val k = keys.next()
-                            argsMap[k] = argsObj.get(k)
-                        }
-                        val explanation = argsMap["explanation"] as? String ?: "تشغيل $name"
-                        toolCalls.add(ToolCall(
-                            id = (1..6).map { ('a'..'z').random() }.joinToString(""),
+                    val explanation = (argsMap["explanation"] as? String)?.takeIf { it.isNotBlank() } ?: "تشغيل $name"
+                    val isDangerous = (argsMap["is_dangerous"] as? Boolean == true) || name == "execute_root_command" || name == "move_file"
+                    toolCalls.add(
+                        ToolCall(
+                            id = (1..8).map { ('a'..'z').random() }.joinToString(""),
+                            callId = callId,
                             name = name,
                             args = argsMap,
-                            explanation = explanation
-                        ))
-                    }
-                }
-
-                return@withContext Result.success(AgentResponse(text, toolCalls))
-            } catch (e: Exception) {
-                lastError = e.message ?: e.toString()
-                if ("مفتاح API غير صالح" in lastError) {
-                    return@withContext Result.failure(e)
+                            explanation = explanation,
+                            isDangerous = isDangerous
+                        )
+                    )
                 }
             }
-        }
 
-        Result.failure(Exception("تعذر الاتصال بخوادم Gemini: $lastError"))
+            AgentResponse(textBuilder.toString().trim(), toolCalls, rawParts)
+        }.fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { Result.failure(Exception("فشل تحليل رد Gemini: ${it.message}")) }
+        )
+    }
+
+    suspend fun testApiKey(apiKey: String): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(Exception("يرجى لصق مفتاح API أولاً."))
+        }
+        val payload = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", "Reply with OK only.")))
+            }))
+            put("generationConfig", JSONObject().apply {
+                put("maxOutputTokens", 16)
+                put("temperature", 0)
+            })
+        }
+        val raw = postGemini(cleanKey, payload.toString()).getOrElse { return@withContext Result.failure(it) }
+        val json = runCatching { JSONObject(raw) }.getOrNull()
+        if ((json?.optJSONArray("candidates")?.length() ?: 0) > 0) {
+            Result.success("تم التحقق: المفتاح متصل ويعمل بنجاح.")
+        } else {
+            Result.failure(Exception("استجابة غير متوقعة من خوادم Gemini."))
+        }
     }
 }

@@ -126,7 +126,7 @@ function SimilarPhotos({ scanId, version }: { scanId: number; version: number })
 
 /** Find by name and filters across the last scan, with a plain answer to "what is this?". */
 export function FinderScreen({ session }: { session: Session | null }) {
-  const { unit } = useSettings();
+  const { unit, language } = useSettings();
   const version = useTreeVersion();
   const scanId = session?.phase === "done" ? session.id : null;
   const [text, setText] = useState("");
@@ -154,7 +154,7 @@ export function FinderScreen({ session }: { session: Session | null }) {
       const res = await engine.searchNaturalQuery(scanId, promptToRun);
       setHits(res.hits);
       setCur(res.hits[0] ?? null);
-      setAiExplanation(res.parsed.explanationAr || res.parsed.explanationEn);
+      setAiExplanation(language === "en" ? (res.parsed.explanationEn || res.parsed.explanationAr) : (res.parsed.explanationAr || res.parsed.explanationEn));
       setAiTotalBytes(res.totalMatchedBytes);
     } catch (e) {
       setError(String(e));
@@ -265,7 +265,7 @@ export function FinderScreen({ session }: { session: Session | null }) {
             ))}
           </div>
           {aiExplanation && (
-            <div style={{ marginTop: 12, padding: "8px 12px", background: "var(--bg-layer-2, #f5f5f5)", borderInlineStart: "3px solid var(--accent, #000)" }}>
+            <div style={{ marginTop: 12, padding: "8px 12px", background: "var(--surface-raised)", borderInlineStart: "3px solid var(--accent)" }}>
               <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 2 }}>⚡ تفسير محرك الذكاء الاصطناعي المحلي:</div>
               <div className="muted small">
                 المعايير المطبقة: <strong>{aiExplanation}</strong> · المساحة الإجمالية للمطابقات: <strong>{size(aiTotalBytes, unit)}</strong>

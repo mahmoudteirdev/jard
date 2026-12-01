@@ -476,15 +476,25 @@ function Results({ session }: { session: Session }) {
     const top = mapKids.slice(0, MAP_ITEMS);
     const items: MapItem[] = top.map((n) => {
       const sub = nestedKids.get(n.id);
-      const children: MapItem[] | undefined =
-        sub && sub.length > 0
-          ? sub.map((c) => ({
-              node: c,
-              name: c.name,
-              value: metric(c),
-              color: c.isDir ? KIND_COLOR.dir : KIND_COLOR.file,
-            }))
-          : undefined;
+      let children: MapItem[] | undefined;
+      if (sub && sub.length > 0) {
+        children = sub.map((c) => ({
+          node: c,
+          name: c.name,
+          value: metric(c),
+          color: c.isDir ? KIND_COLOR.dir : KIND_COLOR.file,
+        }));
+        const shownSum = sub.reduce((acc, c) => acc + metric(c), 0);
+        const remainder = metric(n) - shownSum;
+        if (sub.length < n.childCount && remainder > 0) {
+          children.push({
+            node: null,
+            name: `${num(n.childCount - sub.length)} عنصراً أصغر`,
+            value: remainder,
+            color: KIND_COLOR.others,
+          });
+        }
+      }
       return {
         node: n,
         name: n.name,
@@ -504,12 +514,23 @@ function Results({ session }: { session: Session }) {
   const picked = [...checked.values()];
   const pickedSize = picked.reduce((s, n) => s + n.onDisk, 0);
   const finished = session.finishedAt ?? Date.now();
+  const [filterText, setFilterText] = useState("");
   const exportJson = async () => {
     try {
       const path = await engine.pickSavePath("jard-scan.json");
       if (!path) return;
       await engine.exportJson(scanId, path);
       setNotice({ kind: "info", text: `حُفظت نتيجة الفحص في ${path}` });
+    } catch (e) {
+      setNotice({ kind: "error", text: String(e) });
+    }
+  };
+  const exportCsv = async () => {
+    try {
+      const path = await engine.pickSavePath("jard-scan.csv", "csv");
+      if (!path) return;
+      const rowsCount = await engine.exportCsv(scanId, path);
+      setNotice({ kind: "info", text: `حُفظ ملف CSV (${num(rowsCount)} صفاً) في ${path}` });
     } catch (e) {
       setNotice({ kind: "error", text: String(e) });
     }
@@ -545,7 +566,12 @@ function Results({ session }: { session: Session }) {
             ))}
           </div>
         )}
-        {!simple && <button type="button" className="btn" onClick={exportJson}>تصدير</button>}
+        {!simple && (
+          <>
+            <button type="button" className="btn" onClick={exportJson}>تصدير JSON</button>
+            <button type="button" className="btn" onClick={exportCsv}>تصدير CSV</button>
+          </>
+        )}
         <button type="button" className="btn btn-primary" onClick={rescan}>فحص جديد</button>
       </header>
 
@@ -668,6 +694,21 @@ function Results({ session }: { session: Session }) {
                 ))}
               </div>
             </div>
+            <div style={{ padding: "6px 12px", borderBottom: "1px solid var(--line)", display: "flex", gap: 6, alignItems: "center" }}>
+              <input
+                type="search"
+                className="input"
+                style={{ minHeight: 32, fontSize: 13 }}
+                value={filterText}
+                placeholder="تصفية العناصر الظاهرة بالاسم…"
+                onChange={(e) => setFilterText(e.target.value)}
+              />
+              {filterText && (
+                <button type="button" className="btn" style={{ minHeight: 32, padding: "0 10px" }} onClick={() => setFilterText("")}>
+                  مسح
+                </button>
+              )}
+            </div>
             <FolderList
               scanId={scanId}
               parent={folder}
@@ -676,11 +717,14 @@ function Results({ session }: { session: Session }) {
               selectedId={selected?.id ?? null}
               checked={checked}
               version={version}
+              filterText={filterText}
               onOpen={open}
               onUp={() => chain.length > 1 && open(chain[chain.length - 2]!)}
               onSelect={setSelected}
               onToggle={toggle}
               onCheck={(n) => setChecked((m) => (m.has(n.id) || n.protected ? m : new Map(m).set(n.id, n)))}
+              onReveal={reveal}
+              onQuarantine={(n) => askToClean({ scanId, nodes: [n], from: "storage" })}
             />
           </section>
         )}
@@ -746,6 +790,9 @@ function Results({ session }: { session: Session }) {
               items={mapItems}
               unit={unit}
               selectedId={selected?.id ?? null}
+              onSelect={(item) => {
+                if (item.node) setSelected(item.node);
+              }}
               onActivate={(item) => {
                 if (!item.node) return;
                 if (item.node.isDir && item.node.childCount > 0) open(item.node);

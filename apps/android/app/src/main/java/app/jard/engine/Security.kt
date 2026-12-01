@@ -122,28 +122,53 @@ object Security {
         apps.forEachIndexed { i, a ->
             if (cancelled()) return out
             progress(i, apps.size)
-            val found = runCatching { trackersIn(File(a.sourceDir), patterns) }.getOrDefault(emptyList())
-            if (found.isNotEmpty()) out.add(TrackerHit(label(context, a), found))
+            val apks = (listOfNotNull(a.sourceDir) + (a.splitSourceDirs?.toList() ?: emptyList())).distinct()
+            val found = LinkedHashSet<String>()
+            for (apkPath in apks) {
+                runCatching { found.addAll(trackersIn(File(apkPath), patterns)) }
+            }
+            if (found.isNotEmpty()) out.add(TrackerHit(label(context, a), found.toList()))
         }
         return out.sortedByDescending { it.trackers.size }
     }
 
     internal fun trackersIn(apk: File, patterns: List<Pair<String, ByteArray>>): List<String> {
         val hits = LinkedHashSet<String>()
+        val maxPat = patterns.maxOfOrNull { it.second.size } ?: 0
+        if (maxPat == 0) return emptyList()
+        val overlap = (maxPat - 1).coerceAtLeast(0)
+        val buf = ByteArray(64 * 1024 + overlap)
         ZipFile(apk).use { zip ->
             for (e in zip.entries()) {
                 if (!e.name.endsWith(".dex") || e.size > 96_000_000) continue
-                val bytes = zip.getInputStream(e).use { it.readBytes() }
-                for ((name, p) in patterns) if (name !in hits && contains(bytes, p)) hits.add(name)
+                zip.getInputStream(e).use { stream ->
+                    var carry = 0
+                    while (true) {
+                        val read = stream.read(buf, carry, buf.size - carry)
+                        if (read <= 0) break
+                        val total = carry + read
+                        for ((name, p) in patterns) {
+                            if (name !in hits && containsRange(buf, total, p)) hits.add(name)
+                        }
+                        if (hits.size == patterns.size) break
+                        val keep = minOf(overlap, total)
+                        if (keep > 0) System.arraycopy(buf, total - keep, buf, 0, keep)
+                        carry = keep
+                    }
+                }
+                if (hits.size == patterns.size) break
             }
         }
         return hits.toList()
     }
 
-    internal fun contains(hay: ByteArray, needle: ByteArray): Boolean {
+    internal fun contains(hay: ByteArray, needle: ByteArray): Boolean =
+        containsRange(hay, hay.size, needle)
+
+    private fun containsRange(hay: ByteArray, len: Int, needle: ByteArray): Boolean {
         val first = needle[0]
         var i = 0
-        val last = hay.size - needle.size
+        val last = len - needle.size
         while (i <= last) {
             if (hay[i] == first) {
                 var j = 1

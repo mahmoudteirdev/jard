@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { engine, type Integration } from "../engine";
+import { testGeminiKey } from "../gemini";
 import { middle } from "../format";
 import { href } from "../routes";
 import type { Unit } from "../format";
@@ -22,6 +23,8 @@ export function SettingsScreen() {
   const [portable, setPortable] = useState(false);
   const [integration, setIntegration] = useState<Integration | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [keyStatus, setKeyStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingKey, setTestingKey] = useState(false);
   useEffect(() => {
     engine.isPortable().then(setPortable, () => {});
     engine.getIntegration().then(setIntegration, () => {});
@@ -114,7 +117,7 @@ export function SettingsScreen() {
           {s.excluded.map((f) => (
             <div key={f} className="line-item quarantine-row">
               <span className="path small grow" title={f}>{middle(f, 60)}</span>
-              <button type="button" className="btn" onClick={() => updateSettings({ excluded: s.excluded.filter((x) => x !== f) })}>إزالة</button>
+              <button type="button" className="btn" onClick={() => updateSettings({ excluded: s.excluded.filter((x) => x !== f) })}>إزالة من القائمة</button>
             </div>
           ))}
           <div className="actions-row" style={{ padding: "6px 10px" }}>
@@ -125,7 +128,7 @@ export function SettingsScreen() {
         <fieldset>
           <legend>الذكاء الاصطناعي (Google Gemini)</legend>
           <p className="muted small" style={{ margin: "4px 0 10px 0" }}>
-            يستخدم وكيل جَرد الذكي نموذج Gemini 2.0 Flash لتنظيم الملفات، إدارة بيئة التطوير، وإنشاء المواقع بأمان تام.
+            يستخدم وكيل جَرد الذكي نموذج Gemini 3.5 Flash لتنظيم الملفات، إدارة بيئة التطوير، وإنشاء المواقع بأمان تام.
           </p>
           <label className="choice" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <span>مفتاح Gemini API:</span>
@@ -134,19 +137,50 @@ export function SettingsScreen() {
                 type="password"
                 placeholder="ألصق مفتاح AI Studio هنا..."
                 value={s.geminiApiKey}
-                onChange={(e) => updateSettings({ geminiApiKey: e.target.value.trim() })}
-                style={{ flex: "1 1 280px", padding: "6px 10px", background: "var(--surface)", border: "1px solid var(--line)" }}
+                onChange={(e) => {
+                  setKeyStatus(null);
+                  updateSettings({ geminiApiKey: e.target.value.trim() });
+                }}
+                style={{ flex: "1 1 280px", padding: "6px 10px", background: "var(--surface-base)", border: "1px solid var(--line)" }}
               />
-              <a
-                href="https://aistudio.google.com/app/apikey"
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
                 className="btn"
-                style={{ textDecoration: "none" }}
+                disabled={testingKey || !s.geminiApiKey.trim()}
+                onClick={async () => {
+                  setTestingKey(true);
+                  const res = await testGeminiKey(s.geminiApiKey);
+                  setKeyStatus({ ok: res.ok, text: res.message });
+                  setTestingKey(false);
+                }}
+              >
+                {testingKey ? "جاري الاختبار…" : "اختبار المفتاح"}
+              </button>
+              {s.geminiApiKey && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setKeyStatus(null);
+                    updateSettings({ geminiApiKey: "" });
+                  }}
+                >
+                  مسح
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void engine.openExternalUrl("https://aistudio.google.com/app/apikey").catch(() => {})}
               >
                 احصل على مفتاح مجاني ↗
-              </a>
+              </button>
             </div>
+            {keyStatus && (
+              <span className="small" role="status" style={{ color: keyStatus.ok ? "var(--accent)" : "var(--status-serious)" }}>
+                {keyStatus.text}
+              </span>
+            )}
           </label>
         </fieldset>
         <fieldset>
@@ -174,7 +208,7 @@ export function SettingsScreen() {
         </fieldset>
         <fieldset>
           <legend>الخصوصية</legend>
-          <p className="quiet" style={{ padding: "0 10px 6px" }}>يعمل بدون إنترنت، ولا ترسل نتائج الفحص إلى أي جهة.</p>
+          <p className="quiet" style={{ padding: "0 10px 6px" }}>الفحص والتنظيف والبحث المحلي يعملون بدون إنترنت، ولا تُرسل نتائج الفحص إلى أي جهة؛ الاتصال الخارجي يقتصر على ميزات يختارها المستخدم (الوكيل الذكي بـ Gemini، وفحص VirusTotal، والتحديثات).</p>
           <label className="choice">
             <input type="checkbox" checked={s.keepResults} onChange={(e) => updateSettings({ keepResults: e.target.checked })} />
             <span>

@@ -180,10 +180,13 @@ pub(crate) async fn open_saved(app: AppHandle, scans: State<'_, Scans>, key: Str
     Ok(id)
 }
 
-/// Keeps the saved copy in step after files left or came back.
+/// Keeps the saved copy in step after files left or came back (serialized to avoid concurrent file corruption).
+static RESAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn resave(app: &AppHandle, tree: Arc<RwLock<Tree>>) {
     let app = app.clone();
     let _ = std::thread::Builder::new().name("jard-resave".into()).spawn(move || {
+        let _guard = RESAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let tree = read(&tree);
         let _ = save_scan(&app, &tree, false);
     });

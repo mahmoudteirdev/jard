@@ -281,7 +281,12 @@ pub(crate) async fn set_schedule(app: AppHandle, schedule: Schedule) -> Result<(
         return Err("no such folder".into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let action = format!("\"{}\" --scheduled \"{}\"", exe.display(), schedule.root);
+    let safe_root = if schedule.root.ends_with('\\') {
+        format!("{}\\", schedule.root)
+    } else {
+        schedule.root.clone()
+    };
+    let action = format!("\"{}\" --scheduled \"{}\"", exe.display(), safe_root);
     if action.len() > 261 {
         return Err("path too long for a scheduled task".into());
     }

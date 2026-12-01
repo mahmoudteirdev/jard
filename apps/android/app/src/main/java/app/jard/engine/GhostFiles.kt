@@ -88,8 +88,6 @@ object GhostFiles {
         return out
     }
 
-    fun cleanFile(context: Context, file: File): Boolean {
-        // Moves file to app's internal quarantine or deletes
-        return runCatching { file.delete() }.getOrDefault(false)
-    }
+    fun quarantineFile(store: QuarantineStore, file: File): MoveResult =
+        store.moveStandaloneFile(file)
 }

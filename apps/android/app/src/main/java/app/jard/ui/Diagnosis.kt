@@ -44,6 +44,7 @@ import app.jard.engine.StorageBenchResult
 import app.jard.engine.FlashWearInfo
 import app.jard.engine.GhostFiles
 import app.jard.engine.AndroidGhostFile
+import app.jard.engine.MoveResult
 import app.jard.engine.AiQuery
 import app.jard.engine.ParsedAiQuery
 import app.jard.engine.AiQueryResultItem
@@ -518,11 +519,11 @@ fun GhostFilesScreen(s: AppState) {
     val context = LocalContext.current
     var files by remember { mutableStateOf<List<AndroidGhostFile>?>(null) }
     var loading by remember { mutableStateOf(true) }
-    var cleanMsg by remember { mutableStateOf<String?>(null) }
+    var busyPath by remember { mutableStateOf<String?>(null) }
+    var cleanMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     fun refresh() {
         loading = true
-        cleanMsg = null
         kotlin.concurrent.thread {
             files = GhostFiles.scan(context, 30)
             loading = false
@@ -536,7 +537,9 @@ fun GhostFilesScreen(s: AppState) {
         T("ملفات منسية استُخدمت لمرة واحدة", weight = FontWeight.Bold)
         T("ملفات التثبيت (APK) والأرشيفات والمستندات المحملة منذ أكثر من شهر ولم تُفتح مجدداً.", color = Jard.colors.inkQuiet)
 
-        cleanMsg?.let { Note(it, Jard.colors.statusGood) }
+        cleanMsg?.let { (ok, msg) ->
+            Note(msg, if (ok) Jard.colors.statusGood else Jard.colors.statusSerious)
+        }
 
         if (loading) {
             Card { T("جارٍ فحص التنزيلات عن الملفات المهجورة…", color = Jard.colors.inkQuiet) }
@@ -555,19 +558,29 @@ fun GhostFilesScreen(s: AppState) {
 
                 for (f in list.take(30)) {
                     Card {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 T(f.name, weight = FontWeight.SemiBold)
                                 T("${f.category} · قبل ${f.daysStale} يوماً", style = JardType.label, color = Jard.colors.inkQuiet)
                                 T(sizeText(f.size), style = JardType.number, color = Jard.colors.accent)
                             }
-                            Btn("حذف", {
-                                val ok = GhostFiles.cleanFile(context, f.file)
-                                if (ok) {
-                                    cleanMsg = "تم حذف ${f.name} بنجاح."
-                                    refresh()
+                            Btn(if (busyPath == f.path) "ينقل…" else "نقل للحجر", {
+                                if (busyPath != null) return@Btn
+                                busyPath = f.path
+                                kotlin.concurrent.thread {
+                                    when (val res = GhostFiles.quarantineFile(s.store, f.file)) {
+                                        is MoveResult.Moved -> {
+                                            cleanMsg = true to "تم نقل ${f.name} إلى الحجر المؤقت (30 يوماً)."
+                                            files = list.filter { it.path != f.path }
+                                            s.refreshStorage()
+                                        }
+                                        is MoveResult.Failed -> {
+                                            cleanMsg = false to res.why
+                                        }
+                                    }
+                                    busyPath = null
                                 }
-                            })
+                            }, enabled = busyPath == null)
                         }
                     }
                 }
@@ -583,7 +596,8 @@ fun AiQueryScreen(s: AppState) {
     var parsed by remember { mutableStateOf<ParsedAiQuery?>(null) }
     var results by remember { mutableStateOf<List<AiQueryResultItem>?>(null) }
     var searching by remember { mutableStateOf(false) }
-    var cleanMsg by remember { mutableStateOf<String?>(null) }
+    var busyPath by remember { mutableStateOf<String?>(null) }
+    var cleanMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     fun runSearch(queryText: String) {
         if (queryText.isBlank()) return
@@ -633,7 +647,7 @@ fun AiQueryScreen(s: AppState) {
         parsed?.let { p ->
             Card {
                 T("⚡ تحليل الذكاء الاصطناعي الفوري:", weight = FontWeight.Bold)
-                T(p.explanationAr, style = JardType.label, color = Jard.colors.accent)
+                T(if (I18n.english) p.explanationEn else p.explanationAr, style = JardType.label, color = Jard.colors.accent)
                 results?.let { list ->
                     val total = list.sumOf { it.size }
                     T("وُجد ${list.size} عنصر بمجموع: ${sizeText(total)}", color = Jard.colors.inkQuiet)
@@ -641,7 +655,9 @@ fun AiQueryScreen(s: AppState) {
             }
         }
 
-        cleanMsg?.let { Note(it, Jard.colors.statusGood) }
+        cleanMsg?.let { (ok, msg) ->
+            Note(msg, if (ok) Jard.colors.statusGood else Jard.colors.statusSerious)
+        }
 
         if (searching) {
             Card { T("محرك الذكاء الاصطناعي يبحث في ملفات الجهاز…", color = Jard.colors.inkQuiet) }
@@ -662,13 +678,24 @@ fun AiQueryScreen(s: AppState) {
                                         T(sizeText(item.size), style = JardType.number, color = Jard.colors.accent)
                                     }
                                 }
-                                Btn("حذف", {
-                                    val ok = if (item.isDir) item.file.delete() else GhostFiles.cleanFile(context, item.file)
-                                    if (ok) {
-                                        cleanMsg = "تم حذف ${item.name} بنجاح."
-                                        results = list.filter { it.file.absolutePath != item.file.absolutePath }
+                                Btn(if (busyPath == item.file.absolutePath) "ينقل…" else "نقل للحجر", {
+                                    val path = item.file.absolutePath
+                                    if (busyPath != null) return@Btn
+                                    busyPath = path
+                                    kotlin.concurrent.thread {
+                                        when (val res = s.store.moveStandaloneFile(item.file)) {
+                                            is MoveResult.Moved -> {
+                                                cleanMsg = true to "تم نقل ${item.name} إلى الحجر المؤقت (30 يوماً)."
+                                                results = list.filter { it.file.absolutePath != path }
+                                                s.refreshStorage()
+                                            }
+                                            is MoveResult.Failed -> {
+                                                cleanMsg = false to res.why
+                                            }
+                                        }
+                                        busyPath = null
                                     }
-                                })
+                                }, enabled = busyPath == null)
                             }
                         }
                     }
@@ -749,9 +776,9 @@ fun PredictiveStorageScreen(s: AppState) {
 
             Card {
                 T("توصية الذكاء الاصطناعي الذكية:", weight = FontWeight.Bold)
-                T(f.recommendationAr, color = Jard.colors.inkQuiet)
+                T(if (I18n.english) f.recommendationEn else f.recommendationAr, color = Jard.colors.inkQuiet)
                 Spacer(Modifier.height(8.dp))
-                Btn("فتح التنظيف السريع", { s.tab = Tab.Check }, kind = BtnKind.Primary, modifier = Modifier.fillMaxWidth())
+                Btn("فتح التنظيف السريع", { s.page = Page.Clean }, kind = BtnKind.Primary, modifier = Modifier.fillMaxWidth())
             }
         }
     }

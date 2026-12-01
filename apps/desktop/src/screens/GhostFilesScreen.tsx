@@ -11,7 +11,7 @@ export function GhostFilesScreen() {
   const [minDays, setMinDays] = useState<number>(30);
   const [selectedFiles, setSelectedFiles] = useState<Map<string, GhostFile>>(new Map());
   const [cleaning, setCleaning] = useState(false);
-  const [cleanMessage, setCleanMessage] = useState<string | null>(null);
+  const [cleanMessage, setCleanMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const loadGhostFiles = () => {
     setLoading(true);
@@ -23,7 +23,7 @@ export function GhostFilesScreen() {
         setLoading(false);
       })
       .catch((err) => {
-        console.error(err);
+        setCleanMessage({ kind: "error", text: `تعذر فحص الملفات المهجورة: ${String(err)}` });
         setLoading(false);
       });
   };
@@ -79,13 +79,14 @@ export function GhostFilesScreen() {
     const paths = Array.from(selectedFiles.keys());
     try {
       const result = await engine.quarantinePaths(paths);
-      setCleanMessage(
-        `تم نقل ${result.moved.length} ملف بنجاح إلى الحجر الصحي الآمن (30 يوماً). تم تحرير ${size(result.bytesReclaimed, unit)}.`
-      );
+      setCleanMessage({
+        kind: "info",
+        text: `تم نقل ${result.moved.length} ملف بنجاح إلى الحجر الصحي الآمن (30 يوماً). تم تحرير ${size(result.bytesReclaimed, unit)}.`,
+      });
       setSelectedFiles(new Map());
       loadGhostFiles();
     } catch (err) {
-      setCleanMessage(`خطأ أثناء التنظيف: ${String(err)}`);
+      setCleanMessage({ kind: "error", text: `خطأ أثناء التنظيف: ${String(err)}` });
     } finally {
       setCleaning(false);
     }
@@ -110,33 +111,32 @@ export function GhostFilesScreen() {
 
   return (
     <div className="ghost-files-screen">
-      <div className="head" style={{ marginBottom: 16 }}>
-        <div>
-          <h1 className="title">صائد الملفات المهجورة (Ghost Files)</h1>
-          <p className="note">
+      <header className="page-head">
+        <div className="title">
+          <h1>صائد الملفات المهجورة (Ghost Files)</h1>
+          <p className="muted small">
             يكتشف الملفات التي تم تنزيلها أو استخدامها لمرة واحدة فقط ولم تُفتح مجدداً منذ ذلك اليوم (مثل حزم التثبيت، الأرشيفات، وصور الـ ISO القديمة).
           </p>
         </div>
-        <div className="actions">
-          <button type="button" className="btn" onClick={loadGhostFiles} disabled={loading || cleaning}>
-            {loading ? "جارٍ الفحص…" : "إعادة الفحص"}
-          </button>
-        </div>
-      </div>
+        <button type="button" className="btn" onClick={loadGhostFiles} disabled={loading || cleaning}>
+          {loading ? "جارٍ الفحص…" : "إعادة الفحص"}
+        </button>
+      </header>
 
       {cleanMessage && (
-        <div className="card safety-clean" style={{ padding: "12px 16px", marginBottom: 16 }}>
-          <strong>{cleanMessage}</strong>
-        </div>
+        <p className={`note ${cleanMessage.kind}`} role={cleanMessage.kind === "error" ? "alert" : "status"} style={{ marginBottom: 16 }}>
+          <span>{cleanMessage.text}</span>
+        </p>
       )}
 
       {/* Filters and options */}
       <div className="card" style={{ padding: 12, marginBottom: 16 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span className="label muted">النوع:</span>
             <select
-              className="select"
+              className="input"
+              style={{ width: "auto" }}
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
             >
@@ -150,7 +150,8 @@ export function GhostFilesScreen() {
 
             <span className="label muted" style={{ marginInlineStart: 8 }}>مهجور منذ أكثر من:</span>
             <select
-              className="select"
+              className="input"
+              style={{ width: "auto" }}
               value={minDays}
               onChange={(e) => setMinDays(Number(e.target.value))}
             >
@@ -182,17 +183,19 @@ export function GhostFilesScreen() {
           style={{
             padding: "12px 16px",
             marginBottom: 16,
-            background: "var(--jard-surface-raised)",
-            border: "1px solid var(--jard-accent)",
+            background: "var(--surface-raised)",
+            border: "1px solid var(--accent)",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
           }}
         >
           <div>
             <strong>تم تحديد {selectedFiles.size} ملف مهجور.</strong>{" "}
             <span className="muted">المساحة التي ستُحرر:</span>{" "}
-            <strong className="num safety-clean">{size(totalReclaimable, unit)}</strong>
+            <strong className="num safety-safe">{size(totalReclaimable, unit)}</strong>
           </div>
           <button
             type="button"

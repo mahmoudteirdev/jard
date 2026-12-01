@@ -448,7 +448,7 @@ fn extract_mft_runs(rec: &[u8]) -> Option<Vec<(i64, u64)>> {
 }
 
 /// Parses an MFT record and extracts its primary name, parent directory, size, and attributes.
-fn parse_mft_record(record_num: u64, rec: &[u8], cluster_size: u64) -> Option<MftRecord> {
+fn parse_mft_record(record_num: u64, rec: &[u8], _cluster_size: u64) -> Option<MftRecord> {
     let r_flags = u16::from_le_bytes([rec[22], rec[23]]);
     let is_dir = (r_flags & 2) != 0;
 
@@ -461,6 +461,12 @@ fn parse_mft_record(record_num: u64, rec: &[u8], cluster_size: u64) -> Option<Mf
     let mut apparent = 0u64;
     let mut on_disk = 0u64;
     let mut node_flags = 0u8;
+    if !is_dir && rec.len() >= 28 {
+        let link_count = u16::from_le_bytes([rec[26], rec[27]]);
+        if link_count > 1 {
+            node_flags |= flags::HARDLINK;
+        }
+    }
 
     while off + 8 <= rec.len() {
         let attr_type = u32::from_le_bytes([rec[off], rec[off + 1], rec[off + 2], rec[off + 3]]);
@@ -519,11 +525,25 @@ fn parse_mft_record(record_num: u64, rec: &[u8], cluster_size: u64) -> Option<Mf
                 let name_len = rec[off + 9] as usize;
                 if name_len == 0 {
                     let non_res = rec[off + 8];
+                    let attr_flags = if off + 14 <= rec.len() {
+                        u16::from_le_bytes([rec[off + 12], rec[off + 13]])
+                    } else {
+                        0
+                    };
+                    if attr_flags & 0x0001 != 0 {
+                        node_flags |= flags::COMPRESSED;
+                    }
+                    if attr_flags & 0x4000 != 0 {
+                        node_flags |= flags::ENCRYPTED;
+                    }
+                    if attr_flags & 0x8000 != 0 {
+                        node_flags |= flags::SPARSE;
+                    }
                     if non_res == 0 && off + 20 <= rec.len() {
-                        // Resident data
+                        // Resident data sits directly inside the 1 KB MFT record (0 external clusters on disk)
                         let val_len = u32::from_le_bytes([rec[off + 16], rec[off + 17], rec[off + 18], rec[off + 19]]) as u64;
                         apparent = val_len;
-                        on_disk = if val_len > 0 { cluster_size } else { 0 };
+                        on_disk = 0;
                     } else if non_res == 1 && off + 56 <= rec.len() {
                         // Non-resident data
                         let alloc = u64::from_le_bytes([
@@ -535,13 +555,19 @@ fn parse_mft_record(record_num: u64, rec: &[u8], cluster_size: u64) -> Option<Mf
                             rec[off + 52], rec[off + 53], rec[off + 54], rec[off + 55],
                         ]);
                         apparent = real;
-                        on_disk = alloc;
-
-                        // Check compressed or sparse flags
                         let comp_unit = u16::from_le_bytes([rec[off + 34], rec[off + 35]]);
                         if comp_unit != 0 {
                             node_flags |= flags::COMPRESSED;
                         }
+                        // NTFS compressed/sparse non-resident attributes carry true allocated size at +64
+                        on_disk = if comp_unit != 0 && (attr_flags & 0x8001) != 0 && off + 72 <= rec.len() {
+                            u64::from_le_bytes([
+                                rec[off + 64], rec[off + 65], rec[off + 66], rec[off + 67],
+                                rec[off + 68], rec[off + 69], rec[off + 70], rec[off + 71],
+                            ])
+                        } else {
+                            alloc
+                        };
                     }
                 }
             }
@@ -577,8 +603,8 @@ fn parse_mft_record(record_num: u64, rec: &[u8], cluster_size: u64) -> Option<Mf
     }
 
     // Filter out internal system metadata files directly in the root ($MFT, $LogFile, etc.)
-    // unless they belong to normal user directories.
-    if best_parent == 5 && name.starts_with('$') && !name.starts_with("$RECYCLE.BIN") {
+    // unless they belong to normal user directories. Allow $Recycle.Bin case-insensitively.
+    if best_parent == 5 && name.starts_with('$') && !name.eq_ignore_ascii_case("$RECYCLE.BIN") {
         return None;
     }
 
@@ -645,23 +671,34 @@ fn build_tree_from_mft(
     let mut visited_dirs: std::collections::HashSet<u64> = std::collections::HashSet::new();
     visited_dirs.insert(target_frn);
 
-    // BFS Queue: (&MftRecord, parent_node_id, depth)
+    // Canonicalize/clean excluded folder paths for exact full-path comparison
+    let excluded_paths: Vec<String> = opts
+        .excluded
+        .iter()
+        .map(|p| {
+            let can = fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+            display_path(&can).trim_end_matches('\\').to_string()
+        })
+        .collect();
+
+    // BFS Queue: (&MftRecord, parent_node_id, depth, parent_display_path)
     let mut queue = std::collections::VecDeque::new();
 
     // Root node is at index 0
     let root_display = display_path(&root_path);
+    let root_prefix = root_display.trim_end_matches('\\').to_string();
     let root_node = Node::new(Tree::ROOT, root_display.into(), None, true);
     nodes.push(root_node);
 
     if let Some(direct_children) = children_by_parent.get(&target_frn) {
         for c in direct_children {
             if !c.is_dir || visited_dirs.insert(c.record_num) {
-                queue.push_back((c, Tree::ROOT, 1u32));
+                queue.push_back((c, Tree::ROOT, 1u32, root_prefix.clone()));
             }
         }
     }
 
-    while let Some((entry, parent_id, depth)) = queue.pop_front() {
+    while let Some((entry, parent_id, depth, parent_path)) = queue.pop_front() {
         let node_id = nodes.len() as NodeId;
         debug_assert!(node_id > parent_id, "child ID must be greater than parent ID");
 
@@ -682,19 +719,24 @@ fn build_tree_from_mft(
             parent.own_files += 1;
         }
 
-        // Check excluded folders
-        let is_excluded = entry.is_dir && opts.excluded.iter().any(|ex| {
-            ex.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case(&entry.name))
-        });
+        let entry_path = if entry.is_dir {
+            format!("{parent_path}\\{}", entry.name)
+        } else {
+            String::new()
+        };
+
+        // Check excluded folders by full path (parity with walk::Walker::is_excluded)
+        let is_excluded = entry.is_dir
+            && excluded_paths
+                .iter()
+                .any(|ex| ex.eq_ignore_ascii_case(&entry_path));
 
         // Reparse points (junctions, symlinks) must not be traversed as directories.
         // Only cloud directories (e.g. OneDrive placeholders) are traversed.
         let is_reparse_dir = entry.is_dir && (entry.flags & flags::REPARSE != 0) && (entry.flags & flags::CLOUD == 0);
 
-        // Check depth limit
-        let depth_limited = opts.max_depth.is_some_and(|max| depth >= max);
+        // Depth parity with walk.rs: max_depth = Some(0) lists root direct children only; Some(1) traverses depth 1 dirs.
+        let depth_limited = opts.max_depth.is_some_and(|max| depth > max);
 
         nodes[parent_id as usize].children.push(node_id);
         nodes.push(node);
@@ -705,7 +747,7 @@ fn build_tree_from_mft(
             } else if let Some(sub_children) = children_by_parent.get(&entry.record_num) {
                 for sc in sub_children {
                     if !sc.is_dir || visited_dirs.insert(sc.record_num) {
-                        queue.push_back((sc, node_id, depth + 1));
+                        queue.push_back((sc, node_id, depth + 1, entry_path.clone()));
                     }
                 }
             }

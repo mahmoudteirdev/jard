@@ -52,30 +52,19 @@ pub(crate) fn search_natural_query(
     let shared = scans.tree(scan_id)?;
     let tree = read(&shared);
 
-    let mut hits: Vec<AiSearchHit> = Vec::new();
-    let mut total_bytes: u64 = 0;
-
-    let target_lower = parsed.target_folder.as_deref().map(|s| s.to_lowercase());
-
-    for node in tree.search(&parsed.query, parsed.limit * 2) {
-        if let Some(path) = tree.display_path(node.id) {
-            if let Some(ref target) = target_lower {
-                let path_lower = path.to_lowercase();
-                if !path_lower.contains(target) {
-                    continue;
-                }
-            }
-            total_bytes += node.on_disk;
-            hits.push(AiSearchHit {
+    let hits: Vec<AiSearchHit> = tree
+        .search_in_folder(&parsed.query, parsed.target_folder.as_deref(), parsed.limit)
+        .into_iter()
+        .filter_map(|node| {
+            let path = tree.display_path(node.id)?;
+            Some(AiSearchHit {
                 node: dto(&tree, &store, node),
                 path,
                 kind: Kind::of(&node.name),
-            });
-            if hits.len() >= parsed.limit {
-                break;
-            }
-        }
-    }
+            })
+        })
+        .collect();
+    let total_bytes: u64 = hits.iter().map(|h| h.node.on_disk).sum();
 
     Ok(AiSearchResponse {
         parsed,
@@ -84,9 +73,15 @@ pub(crate) fn search_natural_query(
     })
 }
 
-fn history_file(app: &AppHandle) -> Result<PathBuf, String> {
+fn history_file(app: &AppHandle, drive_root: &str) -> Result<PathBuf, String> {
     let dir = crate::paths::data_dir(app)?;
-    Ok(dir.join("storage_history.json"))
+    let key: String = drive_root
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    let key = key.trim_matches('_');
+    let suffix = if key.is_empty() { "default" } else { key };
+    Ok(dir.join(format!("storage_history_{suffix}.json")))
 }
 
 #[tauri::command]
@@ -107,7 +102,7 @@ pub(crate) fn predict_storage_depletion(
         return Err("No active drive found to forecast".into());
     };
 
-    let path = history_file(&app)?;
+    let path = history_file(&app, &drive.root)?;
     let mut snapshots: Vec<StorageSnapshot> = if path.exists() {
         fs::read_to_string(&path)
             .ok()

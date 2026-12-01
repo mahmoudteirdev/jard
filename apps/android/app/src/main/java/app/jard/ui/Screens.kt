@@ -129,7 +129,7 @@ fun HomeScreen(s: AppState, resumed: Int) {
         val context = LocalContext.current
         val forecast = remember(resumed) { app.jard.engine.PredictiveStorage.predict(context) }
         if (forecast.status == app.jard.engine.AndroidDepletionStatus.CriticalBurn && forecast.estimatedDaysRemaining != null) {
-            Note("⚠️ استهلاك حرج: المساحة ستنفد خلال ${forecast.estimatedDaysRemaining} يوماً.", Jard.colors.statusSerious, "تنظيف") { s.tab = Tab.Check }
+            Note("⚠️ استهلاك حرج: المساحة ستنفد خلال ${forecast.estimatedDaysRemaining} يوماً.", Jard.colors.statusSerious, "تنظيف") { s.page = Page.Clean }
         }
         Card {
             Row(
@@ -165,7 +165,7 @@ fun HomeScreen(s: AppState, resumed: Int) {
         }
         if (s.scanError != null) Note(s.scanError!!, Jard.colors.statusSerious)
         if (tree == null && layers.isEmpty()) {
-            T("افحص جهازك لتعرف أين ذهبت المساحة. نقرأ أسماء الملفات وأحجامها فقط، والتطبيق ما عنده صلاحية إنترنت أصلاً.", color = Jard.colors.inkQuiet)
+            T("افحص جهازك لتعرف أين ذهبت المساحة. الفحص والتنظيف محليان بالكامل، ولا نرسل نتائجك لأي جهة.", color = Jard.colors.inkQuiet)
         }
         if (tree?.partial == true) Note("الفحص الأخير لم يكتمل، فالأرقام أقل من الحقيقة.", Jard.colors.statusWarn, "أعد الفحص") { s.startScan() }
         if (tree != null && tree.scope == app.jard.engine.ScanTree.Scope.Picked) {
@@ -213,8 +213,8 @@ fun PermissionScreen(s: AppState, resumed: Int) {
             Note("الوصول لكل الملفات مفعّل، والفحص العادي يشمل التخزين كله.", Jard.colors.statusGood)
         } else {
             Title("ليش نحتاج الوصول لكل الملفات؟")
-            T("لنحسب حجم كل مجلد، لازم نقرأ أسماء وأحجام الملفات. لا نفتح محتوى أي ملف، ولا نرسل شيئاً للإنترنت.", color = Jard.colors.inkQuiet)
-            for ((k, v) in listOf("نقرأ" to "أسماء الملفات وأحجامها وتواريخها فقط.", "ما نقرأ" to "محتوى الصور والرسائل والمستندات، إلا لو طلبت كشف المكررات.", "ما نرسل" to "ولا بايت. التطبيق ما عنده صلاحية إنترنت أصلاً.")) {
+            T("لنحسب حجم كل مجلد، لازم نقرأ أسماء وأحجام الملفات. الفحص والتنظيف محليان بالكامل، ولا نفتح محتوى أي ملف.", color = Jard.colors.inkQuiet)
+            for ((k, v) in listOf("نقرأ" to "أسماء الملفات وأحجامها وتواريخها فقط.", "ما نقرأ" to "محتوى الصور والرسائل والمستندات، إلا لو طلبت كشف المكررات.", "ما نرسل" to "ولا بايت من نتائج الفحص أو الملفات للإنترنت (الإنترنت للوكيل اختياري).")) {
                 Card {
                     T(k, weight = FontWeight.Bold)
                     Muted(v)
@@ -544,6 +544,12 @@ fun CheckScreen(s: AppState) {
     val info = remember(s.version) { Device.info(context) }
     val battery = remember(s.version) { Facts.battery(context) }
     val sensors = remember { Facts.sensorCount(context) }
+    var flashWear by remember { mutableStateOf<app.jard.engine.FlashWearInfo?>(null) }
+    LaunchedEffect(s.version, s.rootOn) {
+        thread {
+            flashWear = app.jard.engine.StorageHealth.readFlashWear(context)
+        }
+    }
     Page {
         Title("فحص الجهاز")
         Muted("${info.model} · Android ${info.android}")
@@ -554,8 +560,14 @@ fun CheckScreen(s: AppState) {
             FactRow("الذاكرة العشوائية", "${sizeText(info.ramTotal - info.ramFree)} / ${sizeText(info.ramTotal)}")
             FactRow("الحساسات", sensors.toString())
             FactRow("تحديث الأمان", info.securityPatch)
-            FactRow("عمر وحدة التخزين", if (s.rootOn) "—" else "يحتاج روت")
+            FactRow(
+                "عمر وحدة التخزين",
+                flashWear?.let {
+                    if (it.supported) "${it.type} · ${it.wearPercentEst}" else "غير متاح (يحتاج روت / Shizuku)"
+                } ?: "يفحص…"
+            )
         }
+        LinkRow("فحص شريحة الذاكرة وسرعة القرص") { s.page = Page.StorageHealth }
         Card {
             T("الأمان", weight = FontWeight.Bold)
             T(if (info.screenLock) "قفل الشاشة مفعّل." else "ما في قفل شاشة: أي حدا بيقدر يفتح جهازك.", color = if (info.screenLock) Jard.colors.statusGood else Jard.colors.statusSerious)
@@ -664,12 +676,12 @@ fun SettingsScreen(s: AppState) {
         Toggle(Automation.weeklyCache(context), "مسح الكاش كل أسبوع", if (privileged) "لكل التطبيقات، عبر الصلاحية المفعّلة." else "يحتاج Shizuku أو روت.", enabled = privileged) { change("weeklyCache", it) }
         Toggle(Automation.alertFull(context), "نبهني عند امتلاء 90%") { change("alertFull", it) }
         T("الخصوصية", weight = FontWeight.Bold)
-        T("يعمل بدون إنترنت: ما عنده صلاحية إنترنت أصلاً، فما بيقدر يرسل نتائج الفحص لأي جهة.", color = Jard.colors.inkQuiet)
+        T("الفحص والتنظيف يعملان محلياً بدون إرسال أي بيانات؛ الاتصال بالإنترنت يقتصر على وكيل Gemini الذكي عند تفعيله بمفتاحك.", color = Jard.colors.inkQuiet)
         Toggle(s.keepResults, "احفظ نتيجة آخر فحص", "تُحفظ أسماء الملفات وأحجامها على هذا الهاتف فقط، لتفتح بدون فحص جديد.") { s.changeKeepResults(it) }
         LinkRow(if (s.rootOn) "صلاحية الروت مفعّلة" else "صلاحية الروت غير مفعّلة") { s.page = Page.Access }
         LinkRow("مراجعة الصلاحيات") { s.page = Page.Onboard }
         T("الذكاء الاصطناعي (Google Gemini)", weight = FontWeight.Bold)
-        T("يستخدم وكيل جَرد نموذج Gemini 2.0 Flash لتنفيذ الأوامر وتكامل Termux والروت.", color = Jard.colors.inkQuiet)
+        T("يستخدم وكيل جَرد نموذج Gemini 3.5 Flash لتنفيذ الأوامر وتكامل Termux والروت.", color = Jard.colors.inkQuiet)
         LinkRow("إعدادات الوكيل ومفتاح Gemini") { s.page = Page.Agent }
     }
 }
@@ -689,7 +701,7 @@ fun AboutScreen(s: AppState) {
         Muted("بدون حساب، وبدون إعلانات، وبدون تتبّع.")
         for ((head, body) in listOf(
             "اللي بنقرأه" to "أسماء الملفات وأحجامها وتواريخها لنحسب المساحة. محتوى الملفات فقط لما تطلب كشف المكررات، والمقارنة بتصير على هاتفك وما بنحفظ المحتوى.",
-            "وين بتضل" to "على هاتفك فقط. التطبيق ما عنده إذن الإنترنت أصلاً. تقدر توقف حفظ النتائج من الإعدادات.",
+            "وين بتضل" to "على هاتفك فقط. الفحص والتنظيف لا يتصلان بالإنترنت؛ فقط الوكيل الذكي يتصل بـ Google Gemini عند تزويده بمفتاحك. تقدر توقف حفظ النتائج من الإعدادات.",
             "لما تشارك" to "التقارير والملفات ما بتطلع إلا لما تشاركها أنت من تطبيق تاني.",
             "الإزالة" to "إزالة التطبيق بتمسح بياناته. الحجر المؤقت في مجلد على التخزين، ففرّغه قبل الإزالة إذا فيه ملفات.",
         )) {
