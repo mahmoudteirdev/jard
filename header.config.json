@@ -6,19 +6,19 @@
   "chips": [
     "Windows",
     "Android",
-    "Works offline"
+    "Offline-first"
   ],
   "floating": [
     "30-day quarantine",
-    "No cloud",
+    "On-device AI",
     "Real disk sizes"
   ],
   "ticker": [
-    "SCAN EVERY FOLDER",
+    "SCAN EVERY FOLDER & MICROSD",
     "MOVE TO QUARANTINE, NOT THE BIN",
     "UNDO FOR 30 DAYS",
     "PROTECTED SYSTEM PATHS",
-    "NO INTERNET ON ANDROID"
+    "NTFS $MFT & LINUX SYSFS"
   ],
   "letter": "",
   "colors": {
