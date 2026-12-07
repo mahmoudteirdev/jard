@@ -269,11 +269,11 @@ cd apps/android
 
 <p align="center">
   <a href="https://github.com/mahmoudteirdev/jard">
-    <img src="https://github-readme-stats.vercel.app/api/pin/?username=mahmoudteirdev&repo=jard&theme=dark&bg_color=0D0F12&title_color=F5B83D&icon_color=F5B83D&text_color=A9B8C9&border_color=39414C" alt="Jard Repo Card" />
+    <img src="https://github-readme-stats-fast.vercel.app/api/pin/?username=mahmoudteirdev&repo=jard&theme=dark&bg_color=0D0F12&title_color=F5B83D&icon_color=F5B83D&text_color=A9B8C9&border_color=39414C" alt="Jard Repo Card" />
   </a>
 </p>
 <p align="center">
   <a href="https://github.com/mahmoudteirdev">
-    <img src="https://github-readme-stats.vercel.app/api?username=mahmoudteirdev&show_icons=true&theme=dark&bg_color=0D0F12&title_color=F5B83D&icon_color=F5B83D&text_color=A9B8C9&border_color=39414C" alt="Mahmoud Teir GitHub Stats" />
+    <img src="https://github-readme-stats-fast.vercel.app/api?username=mahmoudteirdev&show_icons=true&theme=dark&bg_color=0D0F12&title_color=F5B83D&icon_color=F5B83D&text_color=A9B8C9&border_color=39414C" alt="Mahmoud Teir GitHub Stats" />
   </a>
 </p>
